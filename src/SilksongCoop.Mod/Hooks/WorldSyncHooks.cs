@@ -179,11 +179,19 @@ namespace SilksongCoop.Mod.Hooks
 
         [HarmonyPostfix]
         [HarmonyPatch(typeof(Lever), nameof(Lever.Hit))]
-        public static void PostfixLeverHit(Lever __instance, bool __state)
+        public static void PostfixLeverHit(Lever __instance, bool __state, IHitResponder.HitResponse __result)
         {
-            if (__state || RemoteApplyScope.IsActive || __instance == null) return;
-            if (!ReadBoolField(__instance, typeof(Lever), "activated")) return;
-            SilksongCoopPlugin.Instance?.EnemySync?.OnLocalCosmeticWorldEvent(WorldEventType.LeverActivated, __instance.transform);
+            if (RemoteApplyScope.IsActive || __instance == null) return;
+            // Hit() returns None for every early-out (not a nail hit, already active,
+            // blocked, out of range). A real hit returns GenericHit. Checking the result
+            // instead of the activated flag also catches doesNotActivate levers (Trapdoor
+            // levers): their Hit() never sets activated, so the old activated-only guard
+            // silently dropped every such lever hit.
+            if (__result.response == IHitResponder.Response.None) return;
+            bool activatedNow = ReadBoolField(__instance, typeof(Lever), "activated");
+            bool transient = !activatedNow;
+            SilksongCoopPlugin.Instance?.EnemySync?.OnLocalCosmeticWorldEvent(
+                WorldEventType.LeverActivated, __instance.transform, transient);
         }
 
         // Lever_tk2d and BridgeLever are separate lever classes that do not derive from
@@ -198,9 +206,10 @@ namespace SilksongCoop.Mod.Hooks
         }
 
         [HarmonyPostfix]
-        public static void PostfixLeverTk2dHit(Lever_tk2d __instance, bool __state)
+        public static void PostfixLeverTk2dHit(Lever_tk2d __instance, bool __state, IHitResponder.HitResponse __result)
         {
-            if (__state || RemoteApplyScope.IsActive || __instance == null) return;
+            if (RemoteApplyScope.IsActive || __instance == null) return;
+            if (__result.response == IHitResponder.Response.None) return;
             if (!ReadBoolField(__instance, typeof(Lever_tk2d), "activated")) return;
             SilksongCoopPlugin.Instance?.EnemySync?.OnLocalCosmeticWorldEvent(WorldEventType.LeverActivated, __instance.transform);
         }

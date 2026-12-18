@@ -84,6 +84,34 @@ namespace SilksongCoop.Tests.State
             Assert.Equal((byte)255, RebindRule.HealFor(true, 400));
         }
 
+        [Fact]
+        public void Restore_always_leaves_at_least_one_mask_and_adds_the_bind_heal()
+        {
+            // the common case: freed at 0 health with the Bind's heal of 3
+            Assert.Equal(3, RebindRule.RestoreHealth(0, 3));
+            // a rise / Ended with no heal must still not leave the hero at zero health
+            Assert.Equal(1, RebindRule.RestoreHealth(0, 0));
+            Assert.Equal(1, RebindRule.RestoreHealth(-4, 0));
+            // a heal on top of remaining health is added as is
+            Assert.Equal(2, RebindRule.RestoreHealth(1, 2));
+            // already alive and no heal: nothing to add
+            Assert.Equal(0, RebindRule.RestoreHealth(3, 0));
+            Assert.Equal(0, RebindRule.RestoreHealth(1, 0, minMasks: 1));
+            // a larger minimum is honoured
+            Assert.Equal(4, RebindRule.RestoreHealth(1, 0, minMasks: 5));
+        }
+
+        [Fact]
+        public void Restore_grace_covers_only_the_moment_right_after_a_freed_down()
+        {
+            Assert.False(RebindRule.InRestoreGrace(100.0, -1.0, 1.5f));
+            Assert.False(RebindRule.InRestoreGrace(99.0, 100.0, 1.5f));
+            Assert.True(RebindRule.InRestoreGrace(100.0, 100.0, 1.5f));
+            Assert.True(RebindRule.InRestoreGrace(101.4, 100.0, 1.5f));
+            Assert.False(RebindRule.InRestoreGrace(101.5, 100.0, 1.5f));
+            Assert.False(RebindRule.InRestoreGrace(100.5, 100.0, 0f));
+        }
+
         #endregion
 
         #region Usage / limits
@@ -227,6 +255,27 @@ namespace SilksongCoop.Tests.State
         {
             var news = new RebindRooms().Down(1, "R", new ulong[] { 2 });
             Assert.Equal(new[] { new RebindNews(RebindCocoonKind.Down, 1, "R", 0) }, news);
+        }
+
+        [Fact]
+        public void Down_news_carries_the_cocoon_position_so_peers_draw_it_where_the_player_fell()
+        {
+            var rooms = new RebindRooms();
+            var news = Assert.Single(rooms.Down(1, "R", new ulong[] { 2 }, 12.5f, -3.25f));
+            Assert.Equal(RebindCocoonKind.Down, news.Kind);
+            Assert.Equal(12.5f, news.X);
+            Assert.Equal(-3.25f, news.Y);
+
+            // a late viewer hears the same position
+            var late = Assert.Single(rooms.DownsFor("R"));
+            Assert.Equal(12.5f, late.X);
+            Assert.Equal(-3.25f, late.Y);
+
+            // a resent Down updates the position without restarting the down
+            var again = Assert.Single(rooms.Down(1, "R", new ulong[] { 2 }, 20f, 5f));
+            Assert.Equal(20f, again.X);
+            Assert.Equal(5f, again.Y);
+            Assert.Single(rooms.DownedIn("R"));
         }
 
         [Fact]

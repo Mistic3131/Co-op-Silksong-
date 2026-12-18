@@ -46,6 +46,26 @@ namespace SilksongCoop.Core.State
         /// <summary>Clamps the Bind heal into the wire's byte-sized range (a freed down always gets at least 1).</summary>
         public static byte HealFor(bool freed, int heal) =>
             !freed ? (byte)0 : (byte)Math.Min(byte.MaxValue, Math.Max(1, heal));
+
+        /// <summary>
+        /// Health to add when a down is restored (Freed/Ended/Risen): the rescue's own heal,
+        /// but never less than <paramref name="minMasks"/> masks in total. A hero put back at
+        /// zero health is caught by the game's death catch on the next frame and dies (or
+        /// opens another cocoon) at once, which made the cocoon flicker and the friend die.
+        /// </summary>
+        public static int RestoreHealth(int currentHealth, int heal, int minMasks = 1)
+        {
+            int health = Math.Max(0, currentHealth);
+            int missingToMin = Math.Max(0, minMasks - health);
+            return Math.Max(Math.Max(0, heal), missingToMin);
+        }
+
+        /// <summary>How long after a freed down a new cocoon is suppressed (the hero was just put back).</summary>
+        public const float RestoreGraceSeconds = 1.5f;
+
+        /// <summary>True while a just-restored hero is still inside the post-freedom grace.</summary>
+        public static bool InRestoreGrace(double now, double restoredAt, float graceSeconds) =>
+            graceSeconds > 0f && restoredAt >= 0.0 && now >= restoredAt && now - restoredAt < graceSeconds;
     }
 
     /// <summary>

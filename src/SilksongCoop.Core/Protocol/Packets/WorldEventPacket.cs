@@ -61,6 +61,18 @@ namespace SilksongCoop.Core.Protocol.Packets
         /// <summary>Steam/transport id of the peer that originated this event.</summary>
         public ulong OriginPeerId;
 
+        /// <summary>
+        /// Revision value carried by <see cref="WorldEventType.LeverActivated"/> packets that
+        /// describe a one-shot lever pulse (<c>Lever.doesNotActivate</c>, e.g. Trapdoor levers)
+        /// rather than a persistent activation. Cosmetic events otherwise carry 0, so the wire
+        /// layout and protocol version are unchanged.
+        /// </summary>
+        public const uint TransientLeverRevision = 1;
+
+        /// <summary>True for a repeatable one-shot lever hit that must not be history-deduped/replayed.</summary>
+        public bool IsTransientLeverPulse =>
+            EventType == WorldEventType.LeverActivated && StateRevision == TransientLeverRevision;
+
         public bool TargetsScene(string activeScene) => string.Equals(OriginScene, activeScene, StringComparison.Ordinal);
 
         /// <summary>

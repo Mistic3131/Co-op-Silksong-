@@ -113,15 +113,40 @@ namespace SilksongCoop.Tests.State
         }
 
         [Fact]
-        public void GuestSaveGuard_OnlyBlocksConnectedGuestWithLoadedSave()
+        public void GuestPostSessionSave_FiresOnceHeroIsInControl()
         {
-            Assert.True(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, true, true, 1));
-            Assert.False(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, false, true, 1));   // host saves
-            Assert.False(HostAutoSaveSchedule.ShouldSuppressGuestSave(false, true, true, 1));   // solo
-            Assert.False(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, true, false, 1));   // no save loaded
-            Assert.False(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, true, true, -1));   // pseudo-slot only
-            Assert.False(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, true, true, -2));
-            Assert.True(HostAutoSaveSchedule.ShouldSuppressGuestSave(true, true, true, 0));
+            Assert.True(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 110, pendingSince: 100, saving: false, sameLoadedSave: true, inControl: true));
+        }
+
+        [Fact]
+        public void GuestPostSessionSave_WaitsForHeroInControl()
+        {
+            Assert.False(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 110, pendingSince: 100, saving: false, sameLoadedSave: true, inControl: false));
+        }
+
+        [Fact]
+        public void GuestPostSessionSave_RequiresSameLoadedSaveAndNoSaveInFlight()
+        {
+            Assert.False(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 110, pendingSince: 100, saving: false, sameLoadedSave: false, inControl: true));
+            Assert.False(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 110, pendingSince: 100, saving: true, sameLoadedSave: true, inControl: true));
+            Assert.False(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 110, pendingSince: 0, saving: false, sameLoadedSave: true, inControl: true));
+        }
+
+        [Fact]
+        public void GuestPostSessionSave_ExpiresWhileHeroIsNeverInControl()
+        {
+            double expiredAt = 100 + HostAutoSaveSchedule.MaxPendingSeconds + 1;
+            Assert.False(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: expiredAt, pendingSince: 100, saving: false, sameLoadedSave: true, inControl: true));
+            Assert.True(HostAutoSaveSchedule.PendingExpired(expiredAt, 100));
+            Assert.True(HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                now: 100 + HostAutoSaveSchedule.MaxPendingSeconds, pendingSince: 100,
+                saving: false, sameLoadedSave: true, inControl: true));
         }
 
         [Fact]

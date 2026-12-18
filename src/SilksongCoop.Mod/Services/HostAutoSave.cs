@@ -2,8 +2,6 @@ using System;
 using System.Reflection;
 using BepInEx.Configuration;
 using GlobalEnums;
-using HarmonyLib;
-using SilksongCoop.Core.Events;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.State;
 using UnityEngine;
@@ -11,8 +9,9 @@ using UnityEngine;
 namespace SilksongCoop.Mod.Services
 {
     /// <summary>
-    /// Host auto-save and guest save guard ("the host's game saves by itself every few minutes and whenever a
-    /// friend leaves. A friend's own saves are never touched.").
+    /// Host auto-save and guest post-session save ("the host's game saves by itself every few
+    /// minutes and whenever a friend leaves; a friend's own slot is saved by its own game and
+    /// once more when the co-op session ends").
     /// </summary>
     /// <remarks>
     /// <para>
@@ -23,45 +22,50 @@ namespace SilksongCoop.Mod.Services
     /// a request waits until it is and is dropped after <see cref="HostAutoSaveSchedule.MaxPendingSeconds"/>.
     /// </para>
     /// <para>
-    /// <b>Guest.</b> The game saves to disk by itself at a bench, on death and when a quest ends, using the
-    /// game's <c>profileID</c> — on a guest that is its own slot. In co-op the guest lives in the host's
-    /// <c>PlayerData</c>, so that write would overwrite the guest's own save with the host's world. A Harmony
-    /// prefix on the private disk-writing overload <c>GameManager.SaveGame(int, Action&lt;bool&gt;, bool,
-    /// AutoSaveName)</c> skips it only when a guest is connected with a loaded save; the callback is answered
-    /// <c>true</c> so game flows waiting on it continue (the same approach as SSMP's <c>SaveGameUnlessFriend</c>).
-    /// The host and solo play are never affected. Purely config/tutorial writes the game prefixes with
-    /// <c>user://</c> or <c>user:/</c> are not suppressed.
+    /// <b>Guest.</b> The game saves to disk by itself at a bench, on death, on a quest end and when leaving
+    /// to the menu, using the guest's own <c>profileID</c>. That slot is the guest's own loaded save: co-op
+    /// only applies shared progression to its <c>PlayerData</c>, so those saves are allowed. A previous
+    /// Harmony guard that suppressed every guest save while connected left the friend's slot at the
+    /// pre-session state after a crash or a normal game exit and has been removed. In addition, when a
+    /// guest's session ends (host left, timeout, disconnect) the guest saves its own slot once more as soon
+    /// as the hero is back in control, so progress from the last moments of the session reaches disk even
+    /// without a bench.
     /// </para>
     /// </remarks>
     public static class HostAutoSave
     {
         private const int DefaultIntervalMinutes = 5;
         private const float CheckIntervalSeconds = 0.5f;
-        private const float GuestLogThrottleSeconds = 10f;
         private const double SaveTimeoutSeconds = 20.0;
-        private const string HarmonyId = "silksongcoop.hostautosave";
 
         private static ConfigEntry<int>? _intervalMinutes;
-        private static Harmony? _harmony;
         private static bool _installed;
+        private static bool _eventsBound;
         private static Action? _saveEventHandler;
 
+        // Host schedule state.
         private static double _lastSaveAt;
         private static double _lastWorldChangeAt;
         private static double _pendingSince;
         private static double _nextCheckAt;
         private static bool _saving;
-        private static float _nextGuestSuppressLogAt;
 
-        /// <summary>True while a host auto-save is in flight (exposed for diagnostics/tests).</summary>
+        // Guest session tracking: the save the guest played on, saved once after the session ends.
+        private static PlayerData? _guestSessionSave;
+        private static int _guestSessionProfileId;
+        private static bool _guestSavePending;
+        private static double _guestSavePendingSince;
+        private static double _guestSaveRetryAt;
+
+        /// <summary>True while a host auto-save or a guest post-session save is in flight.</summary>
         public static bool IsSaving => _saving;
 
         /// <summary>The currently configured interval in minutes (0 = periodic save off).</summary>
         public static int IntervalMinutes => _intervalMinutes?.Value ?? DefaultIntervalMinutes;
 
         /// <summary>
-        /// Binds configuration, installs the guest save guard and hooks the game's save events. Safe to call
-        /// more than once; failures are logged and never throw.
+        /// Binds configuration and hooks the game's save events. Safe to call more than once;
+        /// failures are logged and never throw.
         /// </summary>
         /// <param name="config">The plugin's BepInEx config file (may be null; then the default interval is used).</param>
         public static void Install(ConfigFile? config)
@@ -82,69 +86,21 @@ namespace SilksongCoop.Mod.Services
                 LogWarn($"[AutoSave] Failed to bind config: {ex.Message}");
             }
 
-            try
-            {
-                _harmony = new Harmony(HarmonyId);
-
-                // SaveGame(int, Action<bool>, bool, AutoSaveName) — the single disk-writing save overload
-                // (public SaveGame / SaveGameWithAutoSave route here).
-                PatchTarget(
-                    typeof(GameManager).GetMethod(
-                        nameof(GameManager.SaveGame),
-                        BindingFlags.Instance | BindingFlags.NonPublic,
-                        null,
-                        new[] { typeof(int), typeof(Action<bool>), typeof(bool), typeof(AutoSaveName) },
-                        null),
-                    nameof(PrefixSaveGame),
-                    "GameManager.SaveGame(int, Action<bool>, bool, AutoSaveName)");
-
-                // CreateRestorePoint(int, AutoSaveName, Action<bool>) — writes a restore point into the slot.
-                PatchTarget(
-                    typeof(GameManager).GetMethod(
-                        nameof(GameManager.CreateRestorePoint),
-                        BindingFlags.Instance | BindingFlags.Public,
-                        null,
-                        new[] { typeof(int), typeof(AutoSaveName), typeof(Action<bool>) },
-                        null),
-                    nameof(PrefixCreateRestorePoint),
-                    "GameManager.CreateRestorePoint(int, AutoSaveName, Action<bool>)");
-
-                // SaveGameData(int, SaveGameData, bool, Action<bool>) — public direct slot write.
-                PatchTarget(
-                    typeof(GameManager).GetMethod(
-                        nameof(GameManager.SaveGameData),
-                        BindingFlags.Instance | BindingFlags.Public,
-                        null,
-                        new[] { typeof(int), typeof(SaveGameData), typeof(bool), typeof(Action<bool>) },
-                        null),
-                    nameof(PrefixSaveGameData),
-                    "GameManager.SaveGameData(int, SaveGameData, bool, Action<bool>)");
-
-                LogInfo($"[AutoSave] Guest save guard installed; host auto-save every {IntervalMinutes} min (0 = off)");
-            }
-            catch (Exception ex)
-            {
-                LogWarn($"[AutoSave] Hook install failed: {ex.Message}");
-            }
-
             ResetForNewSession();
-            TryBindSaveEvents();
+            LogInfo($"[AutoSave] Host auto-save every {IntervalMinutes} min (0 = off); guest keeps its own saves and saves once after the session");
         }
 
-        /// <summary>Removes the Harmony patch and the game save-event subscription. Called from OnDestroy.</summary>
+        /// <summary>Removes the game save-event subscription. Called from OnDestroy.</summary>
         public static void Uninstall()
         {
-            try { _harmony?.UnpatchSelf(); }
-            catch (Exception ex) { LogWarn($"[AutoSave] Hook uninstall failed: {ex.Message}"); }
-            _harmony = null;
             UnbindSaveEvents();
             _installed = false;
-            _saving = false;
+            ResetForNewSession();
         }
 
         /// <summary>
         /// Resets the session timing: the first periodic save waits a full interval and any pending
-        /// peer-leave request is cleared. Called by <see cref="Install"/> and when a session starts/ends (optional).
+        /// peer-leave or guest post-session request is cleared. Called by <see cref="Install"/>.
         /// </summary>
         public static void ResetForNewSession()
         {
@@ -153,6 +109,11 @@ namespace SilksongCoop.Mod.Services
             _pendingSince = 0.0;
             _nextCheckAt = 0.0;
             _saving = false;
+            _guestSessionSave = null;
+            _guestSessionProfileId = 0;
+            _guestSavePending = false;
+            _guestSavePendingSince = 0.0;
+            _guestSaveRetryAt = 0.0;
         }
 
         /// <summary>
@@ -183,8 +144,8 @@ namespace SilksongCoop.Mod.Services
             if (!_installed) return;
             var plugin = SilksongCoopPlugin.Instance;
             if (plugin?.SessionState == null) return;
-            if (!plugin.SessionState.IsHost) return; // a guest's own save is blocked by PrefixSaveGame instead
-            if (!IsHostInGameplayWithSave()) return;
+            if (!plugin.SessionState.IsHost) return; // a guest's own save is written by its game / post-session save
+            if (!IsInGameplayWithSave()) return;
             _pendingSince = Now();
             _nextCheckAt = 0.0; // re-check on the next Update
         }
@@ -198,53 +159,35 @@ namespace SilksongCoop.Mod.Services
             {
                 var plugin = SilksongCoopPlugin.Instance;
                 var session = plugin?.SessionState;
-                if (session == null || session.IsHost != true)
+                if (session == null)
                 {
                     _saving = false;
                     _pendingSince = 0.0;
                     return;
                 }
 
-                if (_saveEventHandler == null) TryBindSaveEvents();
+                if (!_eventsBound) TryBindSaveEvents();
 
                 double now = Now();
                 if (_saving && now - _lastSaveAt > SaveTimeoutSeconds)
                 {
                     _saving = false;
-                    LogWarn("[AutoSave] Host auto-save callback did not arrive in time; allowing the next attempt.");
-                }
-                if (HostAutoSaveSchedule.PendingExpired(now, _pendingSince))
-                {
-                    LogInfo("[AutoSave] Pending host save (peer left) expired before the hero was in control; dropped.");
-                    _pendingSince = 0.0;
+                    LogWarn("[AutoSave] Save callback did not arrive in time; allowing the next attempt.");
                 }
 
-                if (now < _nextCheckAt) return;
-                _nextCheckAt = now + CheckIntervalSeconds;
-
-                bool friendsPresent = session.IsConnected && session.RemotePeerIds.Count > 0;
-                double intervalSeconds = HostAutoSaveSchedule.IntervalSecondsFromMinutes(IntervalMinutes);
-
-                if (!HostAutoSaveSchedule.ShouldRequest(
-                        enabled: intervalSeconds > 0.0,
-                        intervalSeconds: intervalSeconds,
-                        now: now,
-                        lastSaveAt: _lastSaveAt,
-                        lastWorldChangeAt: _lastWorldChangeAt,
-                        pendingSince: _pendingSince,
-                        saving: _saving,
-                        friendsPresent: friendsPresent,
-                        inControl: HostInControl()))
+                if (session.IsHost)
                 {
+                    // Host mode: a guest settlement never belongs to this machine.
+                    _guestSavePending = false;
+                    _guestSessionSave = null;
+                    _guestSessionProfileId = 0;
+                    TickHost(session, now);
                     return;
                 }
 
-                bool wasPending = _pendingSince > 0.0;
-                if (RequestHostSave())
-                {
-                    _pendingSince = 0.0;
-                    if (wasPending) LogInfo("[AutoSave] Host saved after a friend left");
-                }
+                // Not hosting: no periodic save here (the guest's own game saves its slot).
+                _pendingSince = 0.0;
+                TickGuest(session, now);
             }
             catch (Exception ex)
             {
@@ -252,9 +195,126 @@ namespace SilksongCoop.Mod.Services
             }
         }
 
+        private static void TickHost(CoopSessionState session, double now)
+        {
+            if (HostAutoSaveSchedule.PendingExpired(now, _pendingSince))
+            {
+                LogInfo("[AutoSave] Pending host save (peer left) expired before the hero was in control; dropped.");
+                _pendingSince = 0.0;
+            }
+
+            if (now < _nextCheckAt) return;
+            _nextCheckAt = now + CheckIntervalSeconds;
+
+            bool friendsPresent = session.IsConnected && session.RemotePeerIds.Count > 0;
+            double intervalSeconds = HostAutoSaveSchedule.IntervalSecondsFromMinutes(IntervalMinutes);
+
+            if (!HostAutoSaveSchedule.ShouldRequest(
+                    enabled: intervalSeconds > 0.0,
+                    intervalSeconds: intervalSeconds,
+                    now: now,
+                    lastSaveAt: _lastSaveAt,
+                    lastWorldChangeAt: _lastWorldChangeAt,
+                    pendingSince: _pendingSince,
+                    saving: _saving,
+                    friendsPresent: friendsPresent,
+                    inControl: LocalInControl()))
+            {
+                return;
+            }
+
+            bool wasPending = _pendingSince > 0.0;
+            if (RequestHostSave())
+            {
+                _pendingSince = 0.0;
+                if (wasPending) LogInfo("[AutoSave] Host saved after a friend left");
+            }
+        }
+
+        private static void TickGuest(CoopSessionState session, double now)
+        {
+            var gm = GameManager.instance;
+            var pd = PlayerData.HasInstance ? PlayerData.instance : null;
+            bool guestConnected = session.IsConnected && session.IsClient;
+
+            if (guestConnected && _guestSavePending)
+            {
+                // Reconnected before the post-session save ran: the save continues in the
+                // session and will be settled when the session ends again.
+                _guestSavePending = false;
+                _guestSessionSave = null;
+                _guestSessionProfileId = 0;
+            }
+
+            if (guestConnected)
+            {
+                // The guest's own game saves its slot while connected (no suppression). Remember
+                // the save it is playing so the end of the session can save that same save once.
+                if (IsLoadedSave(gm, pd) && (gm!.profileID != _guestSessionProfileId || !ReferenceEquals(_guestSessionSave, pd)))
+                {
+                    _guestSessionSave = pd;
+                    _guestSessionProfileId = gm.profileID;
+                }
+                return;
+            }
+
+            if (_guestSessionSave != null && _guestSessionProfileId > 0 && !_guestSavePending)
+            {
+                // The guest session just ended: save the guest's own slot once the hero is in control.
+                _guestSavePending = true;
+                _guestSavePendingSince = now;
+                _guestSaveRetryAt = 0.0;
+                LogInfo($"[AutoSave] Guest session ended; will save profile {_guestSessionProfileId} once in control");
+            }
+
+            if (!_guestSavePending) return;
+
+            // The game loaded another save or moved to another slot: the request was for the old save.
+            if (_guestSessionSave != null && pd != null && !ReferenceEquals(pd, _guestSessionSave) ||
+                gm != null && gm.profileID > 0 && gm.profileID != _guestSessionProfileId)
+            {
+                LogInfo("[AutoSave] Guest pending save dropped: the loaded save changed");
+                _guestSavePending = false;
+                _guestSessionSave = null;
+                _guestSessionProfileId = 0;
+                return;
+            }
+
+            if (now < _guestSaveRetryAt) return;
+            _guestSaveRetryAt = now + CheckIntervalSeconds;
+
+            bool sameLoadedSave = IsLoadedSave(gm, pd) && gm!.profileID == _guestSessionProfileId &&
+                                  ReferenceEquals(pd, _guestSessionSave);
+            if (!HostAutoSaveSchedule.ShouldSaveGuestAfterSession(
+                    now,
+                    pendingSince: _guestSavePendingSince,
+                    saving: _saving,
+                    sameLoadedSave: sameLoadedSave,
+                    inControl: LocalInControl()))
+            {
+                if (HostAutoSaveSchedule.PendingExpired(now, _guestSavePendingSince))
+                {
+                    LogInfo("[AutoSave] Pending guest save after session end expired before the hero was in control; dropped.");
+                    _guestSavePending = false;
+                    _guestSessionSave = null;
+                    _guestSessionProfileId = 0;
+                }
+                return;
+            }
+
+            _guestSavePending = false;
+            _guestSessionSave = null;
+            _guestSessionProfileId = 0;
+            RequestGuestSave(gm!);
+        }
+
+        private static bool IsLoadedSave(GameManager? gm, PlayerData? pd)
+            => gm != null && gm.profileID > 0 && gm.playerData != null && pd != null &&
+               ReferenceEquals(gm.playerData, pd);
+
         private static bool RequestHostSave()
         {
-            if (!IsHostInGameplayWithSave()) return false;
+            if (!IsInGameplayWithSave()) return false;
             var gm = GameManager.instance;
             if (gm == null || gm.profileID <= 0 || gm.playerData == null) return false;
 
@@ -280,7 +340,31 @@ namespace SilksongCoop.Mod.Services
             }
         }
 
-        private static bool IsHostInGameplayWithSave()
+        private static bool RequestGuestSave(GameManager gm)
+        {
+            if (!IsInGameplayWithSave()) return false;
+
+            _saving = true;
+            _lastSaveAt = Now();
+            try
+            {
+                LogInfo($"[AutoSave] Guest save after session end (profile {gm.profileID})");
+                gm.SaveGame(didSave =>
+                {
+                    _saving = false;
+                    if (!didSave) LogWarn("[AutoSave] Guest save after session end reported a failure");
+                });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _saving = false;
+                LogWarn($"[AutoSave] Guest save after session end failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static bool IsInGameplayWithSave()
         {
             var gm = GameManager.instance;
             if (gm == null || gm.profileID <= 0) return false;
@@ -296,12 +380,12 @@ namespace SilksongCoop.Mod.Services
         }
 
         /// <summary>
-        /// The host's hero must be under the player's control: not dead, not in a cutscene, not between rooms,
-        /// not hazard-respawning, not paused. Matches SSMP's <c>inControl</c> check.
+        /// The local hero must be under the player's control: not dead, not in a cutscene, not between
+        /// rooms, not hazard-respawning, not paused. Matches SSMP's <c>inControl</c> check.
         /// </summary>
-        private static bool HostInControl()
+        private static bool LocalInControl()
         {
-            if (!IsHostInGameplayWithSave()) return false;
+            if (!IsInGameplayWithSave()) return false;
             var hero = HeroController.instance;
             if (hero == null) return false;
             var cState = hero.cState;
@@ -311,124 +395,12 @@ namespace SilksongCoop.Mod.Services
             return true;
         }
 
-        private static void PatchTarget(MethodInfo? target, string prefixName, string label)
-        {
-            if (target == null)
-            {
-                LogWarn($"[AutoSave] {label} not found; that save path is not guarded on a guest.");
-                return;
-            }
-            var prefix = typeof(HostAutoSave).GetMethod(prefixName, BindingFlags.Static | BindingFlags.NonPublic);
-            _harmony!.Patch(target, prefix: new HarmonyMethod(prefix));
-        }
-
-        /// <summary>
-        /// True when the local session is a connected guest with a loaded save and the write targets a
-        /// real save slot. Host, solo play, the menu and the game's <c>user://</c> pseudo-slot pass through.
-        /// </summary>
-        private static bool ShouldSuppressOnGuest(GameManager? gm, int saveSlot)
-        {
-            var session = SilksongCoopPlugin.Instance?.SessionState;
-            bool connected = session?.IsConnected == true;
-            bool isGuest = session?.IsClient == true;
-            // gm.playerData == PlayerData.instance only while a loaded save is in use (it is not reset when
-            // the game returns to the menu, so profileID > 0 alone would still be true there).
-            bool hasLoadedSave = gm != null && gm.profileID > 0 &&
-                                 PlayerData.HasInstance && gm.playerData != null &&
-                                 ReferenceEquals(gm.playerData, PlayerData.instance);
-            return HostAutoSaveSchedule.ShouldSuppressGuestSave(connected, isGuest, hasLoadedSave, saveSlot);
-        }
-
-        private static void LogGuestSuppressedOnce()
-        {
-            float now = Time.unscaledTime;
-            if (now < _nextGuestSuppressLogAt) return;
-            _nextGuestSuppressLogAt = now + GuestLogThrottleSeconds;
-            LogInfo("[AutoSave] Guest: skipped the game's own save (co-op plays in the host's world; own save untouched)");
-        }
-
-        private static int ReadIntArg(object[]? args, int index)
-            => args != null && args.Length > index && args[index] is int value ? value : -1;
-
-        private static Action<bool>? ReadCallbackArg(object[]? args, int index)
-            => args != null && args.Length > index ? args[index] as Action<bool> : null;
-
-        /// <summary>
-        /// Harmony prefix for the guest save guard on <c>GameManager.SaveGame(int, Action&lt;bool&gt;, bool,
-        /// AutoSaveName)</c>. Skips the game's disk save when the local session is a connected guest with a
-        /// loaded save; otherwise runs the original unchanged (host, solo, menu).
-        /// </summary>
-        /// <param name="__instance">The GameManager.</param>
-        /// <param name="__args">The original arguments: [0] saveSlot, [1] callback, [2] withAutoSave, [3] autoSaveName.</param>
-        /// <returns>False to skip the original save; true to run it.</returns>
-        private static bool PrefixSaveGame(GameManager __instance, object[] __args)
-        {
-            try
-            {
-                if (!ShouldSuppressOnGuest(__instance, ReadIntArg(__args, 0))) return true;
-                ReadCallbackArg(__args, 1)?.Invoke(true);
-                LogGuestSuppressedOnce();
-                return false;
-            }
-            catch (Exception ex)
-            {
-                LogWarn($"[AutoSave] Guest save guard error: {ex.Message}");
-                return true;
-            }
-        }
-
-        /// <summary>
-        /// Harmony prefix for the guest save guard on <c>GameManager.CreateRestorePoint(int, AutoSaveName,
-        /// Action&lt;bool&gt;)</c>: a guest's game must not write restore points into its own slot either.
-        /// </summary>
-        /// <param name="__instance">The GameManager.</param>
-        /// <param name="__args">The original arguments: [0] saveSlot, [1] autoSaveName, [2] callback.</param>
-        /// <returns>False to skip the original save; true to run it.</returns>
-        private static bool PrefixCreateRestorePoint(GameManager __instance, object[] __args)
-        {
-            try
-            {
-                if (!ShouldSuppressOnGuest(__instance, ReadIntArg(__args, 0))) return true;
-                ReadCallbackArg(__args, 2)?.Invoke(true);
-                LogGuestSuppressedOnce();
-                return false;
-            }
-            catch (Exception ex)
-            {
-                LogWarn($"[AutoSave] Guest save guard (restore point) error: {ex.Message}");
-                return true;
-            }
-        }
-
-        /// <summary>
-        /// Harmony prefix for the guest save guard on <c>GameManager.SaveGameData(int, SaveGameData, bool,
-        /// Action&lt;bool&gt;)</c>: a guest's game must not write its own save slot while connected.
-        /// </summary>
-        /// <param name="__instance">The GameManager.</param>
-        /// <param name="__args">The original arguments: [0] saveSlot, [1] saveData, [2] showSaveIcon, [3] callback.</param>
-        /// <returns>False to skip the original save; true to run it.</returns>
-        private static bool PrefixSaveGameData(GameManager __instance, object[] __args)
-        {
-            try
-            {
-                if (!ShouldSuppressOnGuest(__instance, ReadIntArg(__args, 0))) return true;
-                ReadCallbackArg(__args, 3)?.Invoke(true);
-                LogGuestSuppressedOnce();
-                return false;
-            }
-            catch (Exception ex)
-            {
-                LogWarn($"[AutoSave] Guest save guard (slot write) error: {ex.Message}");
-                return true;
-            }
-        }
-
         /// <summary>Hooks the game's save events so the periodic timer restarts after the game itself saves.</summary>
         private static void TryBindSaveEvents()
         {
             try
             {
-                if (_saveEventHandler != null) return;
+                if (_eventsBound) return;
                 var gm = GameManager.instance;
                 if (gm == null) return;
                 var eventInfo = typeof(GameManager).GetEvent("SavePersistentObjects", BindingFlags.Instance | BindingFlags.Public);
@@ -440,6 +412,7 @@ namespace SilksongCoop.Mod.Services
                 var handler = new Action(OnGameSavePersistent);
                 eventInfo.AddEventHandler(gm, handler);
                 _saveEventHandler = handler;
+                _eventsBound = true;
             }
             catch (Exception ex)
             {
@@ -451,7 +424,7 @@ namespace SilksongCoop.Mod.Services
         {
             try
             {
-                if (_saveEventHandler == null) return;
+                if (!_eventsBound || _saveEventHandler == null) return;
                 var gm = GameManager.instance;
                 var eventInfo = typeof(GameManager).GetEvent("SavePersistentObjects", BindingFlags.Instance | BindingFlags.Public);
                 eventInfo?.RemoveEventHandler(gm, _saveEventHandler);
@@ -461,6 +434,7 @@ namespace SilksongCoop.Mod.Services
                 LogWarn($"[AutoSave] Could not unbind save events: {ex.Message}");
             }
             _saveEventHandler = null;
+            _eventsBound = false;
         }
 
         private static void OnGameSavePersistent()

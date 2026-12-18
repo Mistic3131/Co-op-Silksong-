@@ -411,13 +411,18 @@ namespace SilksongCoop.Mod.State
             eventType == WorldEventType.SuspendedPlatformCut;
 
         /// <summary>Broadcasts a local pop of a non-persistent destructible trigger to all peers.</summary>
-        public void OnLocalCosmeticWorldEvent(WorldEventType eventType, Transform? transform)
+        public void OnLocalCosmeticWorldEvent(WorldEventType eventType, Transform? transform, bool transient = false)
         {
             try
             {
                 if (transform == null) return;
                 ulong key = WorldObjectKey.ComputeFresh(transform);
                 if (key == 0) return;
+                // One-shot lever pulses (Lever.doesNotActivate, e.g. Trapdoor levers) never
+                // set activated, are repeatable, and must not be deduplicated against or
+                // replayed from the room history. Marked in the existing StateRevision field
+                // (see WorldEventPacket.IsTransientLeverPulse) so protocol v15 stays intact.
+                bool transientPulse = transient && eventType == WorldEventType.LeverActivated;
 
                 var packet = new WorldEventPacket
                 {
@@ -427,15 +432,16 @@ namespace SilksongCoop.Mod.State
                     EventType = eventType,
                     PositionX = transform.position.x,
                     PositionY = transform.position.y,
-                    StateRevision = 0,
+                    StateRevision = transientPulse ? WorldEventPacket.TransientLeverRevision : 0u,
                     OriginPeerId = _plugin?.ActiveTransport?.LocalPeerId.Value ?? 0UL
                 };
 
                 // Remember the event for the room: a newcomer entering this scene later must
                 // also learn about objects that no longer exist (cut grass) and states that are
                 // not enumerable anymore. Recorded even while solo, so changes made before the
-                // first peer connects still reach them on join.
-                RecordCosmeticHistory(packet);
+                // first peer connects still reach them on join. One-shot lever pulses are
+                // transient and must not be replayed when the room is re-entered.
+                if (!transientPulse) RecordCosmeticHistory(packet);
 
                 if (_plugin?.SessionState?.IsConnected != true) return;
                 if (packet.OriginPeerId == 0UL) return;
@@ -632,7 +638,7 @@ namespace SilksongCoop.Mod.State
 
                 if (TryApplyCosmeticWorldEvent(pair.Value))
                 {
-                    RecordCosmeticHistory(pair.Value);
+                    if (!pair.Value.IsTransientLeverPulse) RecordCosmeticHistory(pair.Value);
                     if (_plugin?.SessionState?.IsHost == true && !IsOwnOrigin(pair.Value.OriginPeerId))
                         RelayGuestCosmeticWorldChangeOnHost(pair.Value);
                     (applied ??= new List<(WorldEventType, ulong)>()).Add(pair.Key);
@@ -646,7 +652,7 @@ namespace SilksongCoop.Mod.State
                     // The object is not in the scene the event belongs to: it was already cut,
                     // taken or destroyed. Remember the event so a repeated catch-up replay of
                     // the same room history does not scan the scene for it again.
-                    RecordCosmeticHistory(pair.Value);
+                    if (!pair.Value.IsTransientLeverPulse) RecordCosmeticHistory(pair.Value);
                     (dropped ??= new List<(WorldEventType, ulong)>()).Add(pair.Key);
                     SilksongCoopPlugin.LogInfo(
                         $"[EnemySync] Dropping pending cosmetic event {pair.Value.EventType}:{pair.Value.ObjectKey} after {attempts} attempts (object not present)");
@@ -1097,6 +1103,14 @@ namespace SilksongCoop.Mod.State
             AccessTools.Field(typeof(BridgeLever), "sections");
         private static readonly System.Reflection.FieldInfo? BridgeLeverAnimField =
             AccessTools.Field(typeof(BridgeLever), "anim");
+        private static readonly System.Reflection.FieldInfo? LeverCanHitTriggerField =
+            AccessTools.Field(typeof(Lever), "canHitTrigger");
+        private static readonly System.Reflection.FieldInfo? LeverTk2dCanHitTriggerField =
+            AccessTools.Field(typeof(Lever_tk2d), "canHitTrigger");
+        private static readonly System.Reflection.MethodInfo? LeverExecuteMethod =
+            AccessTools.Method(typeof(Lever), "Execute", Type.EmptyTypes);
+        private static readonly System.Reflection.MethodInfo? LeverTk2dExecuteMethod =
+            AccessTools.Method(typeof(Lever_tk2d), "Execute", Type.EmptyTypes);
 
         private static bool ReadBoolComponentField(object instance, Type type, string fieldName)
         {
@@ -1135,19 +1149,152 @@ namespace SilksongCoop.Mod.State
             return false;
         }
 
+        private static HitInstance CreateSyntheticNailHit()
+        {
+            // Same shape as a first nail hit from the hero: passes Lever/Lever_tk2d
+            // IsFirstHit/IsNailDamage guards (IsNailTag=true makes IsNailDamage true for any
+            // AttackType) and picks the Right branch (flag=true), which avoids touching
+            // HeroController.instance.cState when no hero is near. AttackType is Generic,
+            // not Nail: Lever.Hit calls HeroController.instance.RecoilLeft/Right when
+            // recoilHero && AttackType == Nail, and the receiving player's hero must not be
+            // knocked back by a lever hit that happened on the partner's machine.
+            return new HitInstance
+            {
+                IsFirstHit = true,
+                AttackType = AttackTypes.Generic,
+                IsHeroDamage = true,
+                IsNailTag = true,
+                Direction = 0f,
+                MagnitudeMultiplier = 1f
+            };
+        }
+
+        /// <summary>
+        /// Replays the local nail hit on the remote lever through the game's own
+        /// <c>Lever.Hit</c>. This reproduces OnHit, the hit animation, the delayed Execute
+        /// coroutine (unlockables.Open + fsmGates "OPEN" + OnActivated) and doesNotActivate
+        /// levers (Trapdoor levers) whose <c>activated</c> stays false. The hit is called
+        /// while canHitTrigger is temporarily cleared: the partner's hero is not standing
+        /// next to the lever on the receiving machine.
+        /// </summary>
+        private static bool TryReplayLeverHit(Lever lever)
+        {
+            if (lever == null) return false;
+            object? savedTrigger = null;
+            bool swapped = false;
+            try
+            {
+                if (LeverCanHitTriggerField != null)
+                {
+                    savedTrigger = LeverCanHitTriggerField.GetValue(lever);
+                    if (savedTrigger != null)
+                    {
+                        LeverCanHitTriggerField.SetValue(lever, null);
+                        swapped = true;
+                    }
+                }
+                var result = lever.Hit(CreateSyntheticNailHit());
+                return result.response != IHitResponder.Response.None;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever.Hit replay failed: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                if (swapped)
+                {
+                    try { LeverCanHitTriggerField!.SetValue(lever, savedTrigger); } catch { /* ignore */ }
+                }
+            }
+        }
+
+        private static bool TryReplayLeverTk2dHit(Lever_tk2d lever)
+        {
+            if (lever == null) return false;
+            object? savedTrigger = null;
+            bool swapped = false;
+            try
+            {
+                if (LeverTk2dCanHitTriggerField != null)
+                {
+                    savedTrigger = LeverTk2dCanHitTriggerField.GetValue(lever);
+                    if (savedTrigger != null)
+                    {
+                        LeverTk2dCanHitTriggerField.SetValue(lever, null);
+                        swapped = true;
+                    }
+                }
+                var result = lever.Hit(CreateSyntheticNailHit());
+                return result.response != IHitResponder.Response.None;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d.Hit replay failed: {ex.Message}");
+                return false;
+            }
+            finally
+            {
+                if (swapped)
+                {
+                    try { LeverTk2dCanHitTriggerField!.SetValue(lever, savedTrigger); } catch { /* ignore */ }
+                }
+            }
+        }
+
+        private static void TryStartLeverExecute(Lever lever, System.Reflection.MethodInfo? executeMethod)
+        {
+            if (lever == null || executeMethod == null) return;
+            try
+            {
+                if (executeMethod.Invoke(lever, null) is System.Collections.IEnumerator routine)
+                    lever.StartCoroutine(routine);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever Execute replay failed: {ex.Message}");
+            }
+        }
+
         private void ActivateLever(Lever lever)
         {
             bool already = ReadBoolComponentField(lever, typeof(Lever), "activated");
             using (RemoteApplyScope.Begin())
             {
-                ApplyLeverPlayerDataBool(lever, LeverPlayerDataBoolField);
-                PersistLeverState(lever.gameObject);
-                if (already) return;
-                // Mirror the game's hit path: OnHit drives the paired gate/FSM, then
-                // SetActivated flips the visuals and notifies unlockables/fsmGates.
-                try { lever.OnHit?.Invoke(); }
-                catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote lever OnHit failed: {ex.Message}"); }
-                lever.SetActivated();
+                if (already)
+                {
+                    ApplyLeverPlayerDataBool(lever, LeverPlayerDataBoolField);
+                    PersistLeverState(lever.gameObject);
+                    return;
+                }
+                // Play the game's own hit path. The old manual path called SetActivated()
+                // (Opened/"ACTIVATE") instead of Hit's Execute() (Open/"OPEN") and never
+                // worked for doesNotActivate levers used by Trapdoor mechanisms.
+                if (!TryReplayLeverHit(lever))
+                {
+                    bool activatedNow = ReadBoolComponentField(lever, typeof(Lever), "activated");
+                    if (!activatedNow)
+                    {
+                        bool doesNotActivate = ReadBoolComponentField(lever, typeof(Lever), "doesNotActivate");
+                        if (!doesNotActivate) ApplyLeverPlayerDataBool(lever, LeverPlayerDataBoolField);
+                        try { lever.OnHit?.Invoke(); }
+                        catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote lever OnHit failed: {ex.Message}"); }
+                        if (!doesNotActivate)
+                        {
+                            try { lever.SetActivated(); }
+                            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote lever SetActivated failed: {ex.Message}"); }
+                        }
+                        else
+                        {
+                            TryStartLeverExecute(lever, LeverExecuteMethod);
+                        }
+                    }
+                }
+                // One-shot doesNotActivate levers stay persistent=false; only a lever that
+                // actually ended activated is written to its PersistentBoolItem.
+                if (ReadBoolComponentField(lever, typeof(Lever), "activated"))
+                    PersistLeverState(lever.gameObject);
             }
         }
 
@@ -1156,53 +1303,63 @@ namespace SilksongCoop.Mod.State
             bool already = ReadBoolComponentField(lever, typeof(Lever_tk2d), "activated");
             using (RemoteApplyScope.Begin())
             {
-                ApplyLeverPlayerDataBool(lever, LeverTk2dSetBoolField);
+                if (already)
+                {
+                    ApplyLeverPlayerDataBool(lever, LeverTk2dSetBoolField);
+                    PersistLeverState(lever.gameObject);
+                    return;
+                }
+                if (!TryReplayLeverTk2dHit(lever))
+                {
+                    ApplyLeverPlayerDataBool(lever, LeverTk2dSetBoolField);
+                    if (!ReadBoolComponentField(lever, typeof(Lever_tk2d), "activated"))
+                    {
+                        LeverTk2dActivatedField?.SetValue(lever, true);
+                        try
+                        {
+                            var animator = lever.GetComponent<tk2dSpriteAnimator>();
+                            if (animator != null) animator.Play("Activated");
+                        }
+                        catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d anim failed: {ex.Message}"); }
+
+                        if (LeverTk2dConnectedGatesField?.GetValue(lever) is UnlockablePropBase[] gates)
+                        {
+                            for (int i = 0; i < gates.Length; i++)
+                            {
+                                if (gates[i] != null) gates[i].Opened();
+                            }
+                        }
+
+                        if (LeverTk2dFsmGatesField?.GetValue(lever) is PlayMakerFSM[] fsmGates)
+                        {
+                            string activateEvent = ReadStringComponentField(lever, typeof(Lever_tk2d), "fsmActivateEvent") ?? "ACTIVATE";
+                            for (int i = 0; i < fsmGates.Length; i++)
+                            {
+                                if (fsmGates[i] == null) continue;
+                                try { fsmGates[i].SendEvent(activateEvent); }
+                                catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d FSM failed: {ex.Message}"); }
+                            }
+                        }
+
+                        if (LeverTk2dCamLocksField?.GetValue(lever) is GameObject[] camLocks)
+                        {
+                            for (int i = 0; i < camLocks.Length; i++)
+                                if (camLocks[i] != null) camLocks[i].SetActive(false);
+                        }
+                        if (LeverTk2dActiveColliderField?.GetValue(lever) is Collider2D collider)
+                            collider.enabled = false;
+                        if (LeverTk2dEffectsField?.GetValue(lever) is GameObject effects)
+                            effects.SetActive(true);
+                        if (LeverTk2dActivatedTinkerField?.GetValue(lever) is GameObject tinker)
+                            tinker.SetActive(true);
+                        if (LeverTk2dCustomGateActivatedField?.GetValue(lever) is UnityEngine.Events.UnityEvent activatedEvent)
+                        {
+                            try { activatedEvent.Invoke(); }
+                            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d event failed: {ex.Message}"); }
+                        }
+                    }
+                }
                 PersistLeverState(lever.gameObject);
-                if (already) return;
-
-                LeverTk2dActivatedField?.SetValue(lever, true);
-                try
-                {
-                    var animator = lever.GetComponent<tk2dSpriteAnimator>();
-                    if (animator != null) animator.Play("Activated");
-                }
-                catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d anim failed: {ex.Message}"); }
-
-                if (LeverTk2dConnectedGatesField?.GetValue(lever) is UnlockablePropBase[] gates)
-                {
-                    for (int i = 0; i < gates.Length; i++)
-                    {
-                        if (gates[i] != null) gates[i].Opened();
-                    }
-                }
-
-                if (LeverTk2dFsmGatesField?.GetValue(lever) is PlayMakerFSM[] fsmGates)
-                {
-                    string activateEvent = ReadStringComponentField(lever, typeof(Lever_tk2d), "fsmActivateEvent") ?? "ACTIVATE";
-                    for (int i = 0; i < fsmGates.Length; i++)
-                    {
-                        if (fsmGates[i] == null) continue;
-                        try { fsmGates[i].SendEvent(activateEvent); }
-                        catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d FSM failed: {ex.Message}"); }
-                    }
-                }
-
-                if (LeverTk2dCamLocksField?.GetValue(lever) is GameObject[] camLocks)
-                {
-                    for (int i = 0; i < camLocks.Length; i++)
-                        if (camLocks[i] != null) camLocks[i].SetActive(false);
-                }
-                if (LeverTk2dActiveColliderField?.GetValue(lever) is Collider2D collider)
-                    collider.enabled = false;
-                if (LeverTk2dEffectsField?.GetValue(lever) is GameObject effects)
-                    effects.SetActive(true);
-                if (LeverTk2dActivatedTinkerField?.GetValue(lever) is GameObject tinker)
-                    tinker.SetActive(true);
-                if (LeverTk2dCustomGateActivatedField?.GetValue(lever) is UnityEngine.Events.UnityEvent activatedEvent)
-                {
-                    try { activatedEvent.Invoke(); }
-                    catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote Lever_tk2d event failed: {ex.Message}"); }
-                }
             }
         }
 
@@ -1221,7 +1378,7 @@ namespace SilksongCoop.Mod.State
                 try
                 {
                     if (BridgeLeverAnimField?.GetValue(lever) is tk2dSpriteAnimator anim)
-                        anim.Play("Lever Activated");
+                        anim.Play("Lever Hit");
                 }
                 catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[EnemySync] Remote BridgeLever anim failed: {ex.Message}"); }
                 if (BridgeLeverSectionsField?.GetValue(lever) is BridgeSection[] sections)
@@ -1271,7 +1428,9 @@ namespace SilksongCoop.Mod.State
             if (item == null || !item.HasLoadedValue) return;
             try
             {
-                if (item.GetCurrentValue()) return;
+                // Write unconditionally: after a replayed Hit() the live activated flag is
+                // already true, so GetCurrentValue() would report true while SceneData still
+                // holds the old false and the lever would reset on the next room load.
                 item.SetValueOverride(true);
                 item.SaveState();
                 ulong key = WorldObjectKey.ComputePersistent(item.GetSceneName(), item.GetId(), (int)PersistentValueType.Bool);
@@ -1503,21 +1662,30 @@ namespace SilksongCoop.Mod.State
             // are local visual state, not persisted world records: apply once, no revision ledger.
             if (IsCosmeticWorldEvent(packet.EventType))
             {
+                bool transient = packet.IsTransientLeverPulse;
                 // The room history already contains this event: either it was applied earlier
                 // or it was dropped after the object turned out to be gone. Catch-up replays
                 // repeat the whole room history on every room entry, so skipping here avoids
                 // rescanning the scene for objects that no longer exist (cut grass destroys its
-                // component, taken pickups and cut platforms disappear).
-                if (_cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))
+                // component, taken pickups and cut platforms disappear). One-shot lever pulses
+                // are repeatable and never enter the history, so they always re-apply.
+                if (!transient && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))
                 {
                     RelayGuestCosmeticWorldChangeOnHost(packet);
                     return;
                 }
 
                 if (packet.TargetsScene(SceneManager.GetActiveScene().name) && TryApplyCosmeticWorldEvent(packet))
-                    RecordCosmeticHistory(packet);
-                else
+                {
+                    if (!transient) RecordCosmeticHistory(packet);
+                }
+                else if (!transient)
+                {
+                    // A transient pulse is only meaningful in the room where it happened;
+                    // applying it after the player enters that room much later would open the
+                    // trapdoor at a random moment.
                     CachePendingCosmeticEvent(packet);
+                }
                 RelayGuestCosmeticWorldChangeOnHost(packet);
                 return;
             }

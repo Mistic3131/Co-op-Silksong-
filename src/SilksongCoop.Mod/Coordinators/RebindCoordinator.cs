@@ -72,6 +72,15 @@ namespace SilksongCoop.Mod.Coordinators
         private static int _lastHitFrame = -1;
         private static bool _lastWasHazard;
 
+        // When the local hero was last put back in play after a down (seconds, unscaled).
+        // A lethal death call inside the short grace after it is swallowed instead of
+        // opening a new cocoon (or killing the just-freed hero on a leftover death tick).
+        private double _restoredAt = -1.0;
+
+        // Host/peer side: when a remote player was last freed (seconds, unscaled), so a
+        // stale/duplicated Down arriving right after the Freed cannot re-open the cocoon.
+        private readonly Dictionary<ulong, double> _freedAt = new Dictionary<ulong, double>();
+
         private sealed class RemoteCocoon
         {
             public Vector3 Position;
@@ -210,6 +219,7 @@ namespace SilksongCoop.Mod.Coordinators
             _heal = 0;
             _bindDone = false;
             _window.Stop();
+            _restoredAt = -1.0;
             try { RebindLook.Hide(RebindLook.SelfId); } catch { }
             _deathCoordinator.HoldSpectatingCountdown = false;
             _usage.Reset();
@@ -263,6 +273,8 @@ namespace SilksongCoop.Mod.Coordinators
             _doneHeal = 0;
             _letGoHeld = 0f;
             _noFriendSeconds = 0f;
+            _restoredAt = -1.0;
+            _freedAt.Clear();
         }
 
         private void ClearRemoteCocoons()
@@ -275,6 +287,7 @@ namespace SilksongCoop.Mod.Coordinators
                 }
                 _remoteCocoons.Clear();
             }
+            _freedAt.Clear();
         }
 
         private void OnRulesChanged()
@@ -310,6 +323,16 @@ namespace SilksongCoop.Mod.Coordinators
                 if (_downed || _watchActive) return true;
 
                 if (nonLethal) return false;
+
+                // Just freed from a cocoon: a leftover death catch or damage tick must not
+                // immediately open another cocoon (the cocoon would flicker away and come
+                // back) nor kill the restored hero before the grace ends. Keep them alive.
+                if (RebindRule.InRestoreGrace(Time.unscaledTimeAsDouble, _restoredAt, RebindRule.RestoreGraceSeconds))
+                {
+                    var restored = HeroController.SilentInstance;
+                    if (restored != null && restored.gameObject != null) EnsureAliveAfterRestore(restored, 0);
+                    return true;
+                }
 
                 var gm = GameManager.instance;
                 if (gm == null) return false;
@@ -405,7 +428,7 @@ namespace SilksongCoop.Mod.Coordinators
 
             if (_host)
             {
-                BroadcastNews(_rooms.Down(localId, RoomKey(sceneHash), UpPeersInRoom()));
+                BroadcastNews(_rooms.Down(localId, RoomKey(sceneHash), UpPeersInRoom(), at.x, at.y));
             }
             else
             {
@@ -529,17 +552,12 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 try { SilksongCoopPlugin.Instance?.ReviveCoordinator?.ExitSpectatorMode(); } catch { }
             }
+            _restoredAt = Time.unscaledTimeAsDouble;
             var hero = HeroController.SilentInstance;
             if (hero != null && hero.gameObject != null)
             {
                 RestoreHeroVisuals(hero);
-                try
-                {
-                    var pd = PlayerData.instance;
-                    if (pd != null && pd.health <= 0) hero.AddHealth(1);
-                }
-                catch { }
-                StartInvulnerable(hero);
+                EnsureAliveAfterRestore(hero, 0);
             }
             try
             {
@@ -802,14 +820,15 @@ namespace SilksongCoop.Mod.Coordinators
                     }
                     else
                     {
-                        Restore();
-                        if (kind == RebindCocoonKind.Freed && packet.Heal > 0)
-                            GiveHealOnSelf((byte)Math.Min(byte.MaxValue, packet.Heal));
+                        byte heal = kind == RebindCocoonKind.Freed ? (byte)Math.Min(byte.MaxValue, packet.Heal) : (byte)0;
+                        Restore(heal);
+                        if (heal > 0) _usage.RecordRescue();
                     }
                     return;
                 }
                 _deathCoordinator.HandleRebindOutcome(new NetworkPeerId(targetId),
                     freed: kind != RebindCocoonKind.Ended, heal: 0);
+                if (kind != RebindCocoonKind.Ended) _freedAt[targetId] = Time.unscaledTimeAsDouble;
                 ForgetRemote(targetId);
                 return;
             }
@@ -827,7 +846,16 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 case RebindCocoonKind.Down:
                 {
-                    var news = _rooms.Down(senderId, roomKey, UpPeersInRoom());
+                    // A stale/duplicated Down arriving right after the host freed this player
+                    // must not re-open the cocoon (the freed player's cocoon would flicker).
+                    if (RebindRule.InRestoreGrace(Time.unscaledTimeAsDouble,
+                            _freedAt.TryGetValue(senderId, out var freedAt) ? freedAt : -1.0,
+                            RebindRule.RestoreGraceSeconds))
+                    {
+                        SilksongCoopPlugin.LogInfo($"[Rebind] ignored a Down from player {senderId} right after their Freed");
+                        break;
+                    }
+                    var news = _rooms.Down(senderId, roomKey, UpPeersInRoom(), packet.X, packet.Y);
                     bool accepted = false;
                     foreach (var item in news) if (item.Kind == RebindCocoonKind.Down) accepted = true;
                     if (accepted)
@@ -888,6 +916,11 @@ namespace SilksongCoop.Mod.Coordinators
                     PlayerId = item.Player,
                     Heal = item.Heal,
                     PassedSeconds = item.Passed,
+                    // The host's own cocoon must reach every peer with its real position and
+                    // window; without them the guest drew the host's cocoon at the origin.
+                    X = item.X,
+                    Y = item.Y,
+                    WindowSeconds = item.Kind == RebindCocoonKind.Down ? CoopRules.RebindTimeSeconds : 0f,
                     SceneHash = LocalSceneHash()
                 });
             }
@@ -906,13 +939,14 @@ namespace SilksongCoop.Mod.Coordinators
                     }
                     else
                     {
-                        Restore();
-                        if (item.Heal > 0) GiveHealOnSelf(item.Heal);
+                        Restore(item.Heal);
+                        if (item.Heal > 0) _usage.RecordRescue();
                     }
                     return;
                 }
                 _deathCoordinator.HandleRebindOutcome(new NetworkPeerId(item.Player),
                     freed: item.Kind == RebindCocoonKind.Freed, heal: item.Heal);
+                if (item.Kind == RebindCocoonKind.Freed) _freedAt[item.Player] = Time.unscaledTimeAsDouble;
                 ForgetRemote(item.Player);
                 return;
             }
@@ -926,6 +960,12 @@ namespace SilksongCoop.Mod.Coordinators
         private void RegisterRemoteDown(ulong playerId, float x, float y, int sceneHash, float windowSeconds, ushort passedSeconds)
         {
             if (playerId == 0) return;
+            // A stale/duplicated Down right after this player's Freed must not re-open the
+            // cocoon on our screen (the freed player's cocoon must not flicker back).
+            if (RebindRule.InRestoreGrace(Time.unscaledTimeAsDouble,
+                    _freedAt.TryGetValue(playerId, out var freedAt) ? freedAt : -1.0,
+                    RebindRule.RestoreGraceSeconds))
+                return;
             // A duplicate/resent Down for the same cocoon must not restart the look's timer or
             // make the cocoon blink (the downed peer repeats its request until the echo arrives).
             if (_remoteCocoons.TryGetValue(playerId, out var existing) && existing.SceneHash == sceneHash) return;
@@ -1030,13 +1070,32 @@ namespace SilksongCoop.Mod.Coordinators
             return true;
         }
 
-        private void GiveHealOnSelf(byte heal)
+        /// <summary>
+        /// Puts the restored hero back at a living health level: adds the rescue's heal and
+        /// guarantees at least one mask so the game's death catch (health &lt;= 0) cannot kill
+        /// the freed hero on the next frame, then starts the invulnerability window.
+        /// </summary>
+        private static void EnsureAliveAfterRestore(HeroController hero, int heal)
         {
-            var hero = HeroController.instance;
-            if (hero == null) return;
-            hero.AddHealth(heal);
-            StartInvulnerable(hero);
-            _usage.RecordRescue();
+            try
+            {
+                var pd = PlayerData.instance;
+                int before = pd != null ? pd.health : 0;
+                int add = RebindRule.RestoreHealth(before, heal, minMasks: 1);
+                if (add > 0)
+                {
+                    try { hero.AddHealth(add); }
+                    catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[Rebind] AddHealth after restore error: {ex.Message}"); }
+                    // Another hook (e.g. a Bind counted for a friend) may have swallowed the
+                    // heal: never leave the restored hero standing at zero health.
+                    if (pd != null && pd.health <= 0) pd.health = Math.Min(Math.Max(1, add), Math.Max(1, pd.maxHealth));
+                }
+                StartInvulnerable(hero);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Rebind] EnsureAliveAfterRestore error: {ex.Message}");
+            }
         }
 
         /// <summary>A rescue Bind given up before it finished: what it healed so far goes to this player after all.</summary>
@@ -1084,12 +1143,10 @@ namespace SilksongCoop.Mod.Coordinators
             HeroBox.Inactive = false;
             ShowHero(hero, true);
             // The game's own fatal hit may have left a lock behind (a FSM that held control or
-            // gravity around the hit): release it BEFORE damage/control are restored, otherwise
-            // the restored hero looks alive but stands locked (no gravity, no input).
-            if (hero.IsBlocked(GlobalEnums.HeroLockStates.GravityLocked))
-                hero.RemoveLockStates(GlobalEnums.HeroLockStates.GravityLocked);
-            if (hero.IsBlocked(GlobalEnums.HeroLockStates.ControlLocked))
-                hero.RemoveLockStates(GlobalEnums.HeroLockStates.ControlLocked);
+            // gravity around the hit): release every lock state BEFORE damage/control are
+            // restored, otherwise the restored hero looks alive but stands locked.
+            try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); }
+            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[Rebind] clear locks error: {ex.Message}"); }
             hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
             try
             {
@@ -1146,6 +1203,7 @@ namespace SilksongCoop.Mod.Coordinators
             _watchActive = false;
             _heroHeld = false;
             _letGoHeld = 0f;
+            _restoredAt = -1.0;
             _window.Stop();
             _rescuing = null;
             _heal = 0;
@@ -1195,7 +1253,7 @@ namespace SilksongCoop.Mod.Coordinators
         }
 
         /// <summary>The down ended without a death (freed or risen): hero back in play, cocoon hidden, latch cleared.</summary>
-        private void Restore()
+        private void Restore(byte heal = 0)
         {
             bool wasDown = _downed;
             _downed = false;
@@ -1207,10 +1265,16 @@ namespace SilksongCoop.Mod.Coordinators
             _rescuing = null;
             _heal = 0;
             _bindDone = false;
+            _restoredAt = Time.unscaledTimeAsDouble;
+            int healthBefore = PlayerData.instance != null ? PlayerData.instance.health : 0;
             var hero = HeroController.SilentInstance;
-            if (hero != null)
+            if (hero != null && hero.gameObject != null)
             {
                 RestoreHeroVisuals(hero);
+                // Always alive with at least one mask (Freed/Ended/Risen alike): a hero
+                // restored at 0 health is caught by the death catch on the next frame,
+                // which hid the cocoon only for a moment and brought it straight back.
+                EnsureAliveAfterRestore(hero, heal);
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else
@@ -1218,7 +1282,9 @@ namespace SilksongCoop.Mod.Coordinators
                 HeroBox.Inactive = false;
                 try { _deathCoordinator.LeaveDowned(); } catch { }
             }
-            SilksongCoopPlugin.LogInfo($"[Rebind] freed: hero back in play (wasDown={wasDown})");
+            int healthAfter = PlayerData.instance != null ? PlayerData.instance.health : -1;
+            SilksongCoopPlugin.LogInfo(
+                $"[Rebind] freed: hero back in play (wasDown={wasDown}, heal={heal}, health {healthBefore}->{healthAfter})");
         }
 
         /// <summary>Marks the local player alive again for the death lifecycle and every peer (clone shown, partner counts us up).</summary>
@@ -1367,6 +1433,7 @@ namespace SilksongCoop.Mod.Coordinators
             _rescuing = null;
             _heal = 0;
             _bindDone = false;
+            _restoredAt = Time.unscaledTimeAsDouble;
             RebindLook.Hide(RebindLook.SelfId);
 
             if (hero != null && hero.gameObject != null)

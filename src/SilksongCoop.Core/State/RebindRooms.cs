@@ -19,18 +19,24 @@ namespace SilksongCoop.Core.State
         public byte Heal { get; }
         public byte Passed { get; }
 
-        public RebindNews(RebindCocoonKind kind, ulong player, string scene, byte heal, byte passed = 0)
+        /// <summary>Cocoon position for a Down news (the host's own cocoon has to be drawn at the right spot on every peer).</summary>
+        public float X { get; }
+        public float Y { get; }
+
+        public RebindNews(RebindCocoonKind kind, ulong player, string scene, byte heal, byte passed = 0, float x = 0f, float y = 0f)
         {
             Kind = kind;
             Player = player;
             Scene = scene ?? string.Empty;
             Heal = heal;
             Passed = passed;
+            X = x;
+            Y = y;
         }
 
         public bool Equals(RebindNews other) =>
             Kind == other.Kind && Player == other.Player && Scene == other.Scene &&
-            Heal == other.Heal && Passed == other.Passed;
+            Heal == other.Heal && Passed == other.Passed && X.Equals(other.X) && Y.Equals(other.Y);
 
         public override bool Equals(object? obj) => obj is RebindNews other && Equals(other);
 
@@ -43,6 +49,8 @@ namespace SilksongCoop.Core.State
                 hash = hash * 397 ^ Scene.GetHashCode();
                 hash = hash * 397 ^ Heal;
                 hash = hash * 397 ^ Passed;
+                hash = hash * 397 ^ X.GetHashCode();
+                hash = hash * 397 ^ Y.GetHashCode();
                 return hash;
             }
         }
@@ -50,7 +58,7 @@ namespace SilksongCoop.Core.State
         public static bool operator ==(RebindNews left, RebindNews right) => left.Equals(right);
         public static bool operator !=(RebindNews left, RebindNews right) => !left.Equals(right);
 
-        public override string ToString() => $"{Kind} player={Player} scene={Scene} heal={Heal} passed={Passed}";
+        public override string ToString() => $"{Kind} player={Player} scene={Scene} heal={Heal} passed={Passed} at=({X},{Y})";
     }
 
     /// <summary>
@@ -66,6 +74,8 @@ namespace SilksongCoop.Core.State
         {
             public string Scene = string.Empty;
             public double Since;
+            public float X;
+            public float Y;
             public ulong? Rescuer;
             public bool Expired;
         }
@@ -79,7 +89,7 @@ namespace SilksongCoop.Core.State
             _clock = clock ?? (() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency);
 
         /// <summary>A player went down with these players up in the room (the room's players, less downed and watchers).</summary>
-        public List<RebindNews> Down(ulong id, string scene, IReadOnlyCollection<ulong> upInRoom)
+        public List<RebindNews> Down(ulong id, string scene, IReadOnlyCollection<ulong> upInRoom, float x = 0f, float y = 0f)
         {
             lock (_lock)
             {
@@ -88,10 +98,17 @@ namespace SilksongCoop.Core.State
                 // echoes acceptance) must not restart the window or drop a rescuer's pending Bind.
                 if (!_downed.TryGetValue(id, out var existing) || existing.Scene != room)
                 {
-                    _downed[id] = new DownState { Scene = room, Since = _clock() };
+                    _downed[id] = new DownState { Scene = room, Since = _clock(), X = x, Y = y };
+                }
+                else
+                {
+                    // Keep the cocoon position fresh so peers (and the host's own Down news)
+                    // always draw it where the player actually fell, never at the origin.
+                    existing.X = x;
+                    existing.Y = y;
                 }
                 return upInRoom.Any(p => !_downed.ContainsKey(p))
-                    ? new List<RebindNews> { new RebindNews(RebindCocoonKind.Down, id, room, 0) }
+                    ? new List<RebindNews> { new RebindNews(RebindCocoonKind.Down, id, room, 0, 0, x, y) }
                     : EndRoom(room);
             }
         }
@@ -191,7 +208,8 @@ namespace SilksongCoop.Core.State
                 var now = _clock();
                 return _downed.Where(d => d.Value.Scene == scene).OrderBy(d => d.Key)
                     .Select(d => new RebindNews(RebindCocoonKind.Down, d.Key, scene, 0,
-                        (byte)Math.Min(byte.MaxValue, Math.Max(0.0, now - d.Value.Since)))).ToList();
+                        (byte)Math.Min(byte.MaxValue, Math.Max(0.0, now - d.Value.Since)),
+                        d.Value.X, d.Value.Y)).ToList();
             }
         }
 

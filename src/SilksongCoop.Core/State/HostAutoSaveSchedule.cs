@@ -3,12 +3,18 @@ using System;
 namespace SilksongCoop.Core.State
 {
     /// <summary>
-    /// Pure decision logic for host auto-save ("the host's game saves by itself every few minutes and
-    /// whenever a friend leaves") and for the guest save guard ("a friend's own saves are never touched").
-    /// Kept free of Unity and Harmony types so it can be unit-tested without the game.
+    /// Pure decision logic for host auto-save and for the guest's save after a co-op session
+    /// ends. Kept free of Unity and Harmony types so it can be unit-tested without the game.
     /// </summary>
     /// <remarks>
-    /// Modelled on SSMP's <c>CoopAutoSave</c> (host) and <c>SaveGameUnlessFriend</c> (guest).
+    /// The guest's own save slot is its own loaded save: co-op only applies shared progression
+    /// (currency, inventory, quest flags, boss/map/world unlocks) to its <c>PlayerData</c>.
+    /// Suppressing the guest's own saves while connected reverted the friend's slot to the
+    /// state before the session after a crash or a normal game exit: the game's own
+    /// bench/death/quest/quit saves must write the guest's slot as they do in solo play.
+    /// In addition, after the session ends a guest saves once more as soon as the hero is in
+    /// control so progress made right before the host left or the connection dropped is
+    /// flushed even if the player leaves without reaching a bench.
     /// </remarks>
     public static class HostAutoSaveSchedule
     {
@@ -26,14 +32,15 @@ namespace SilksongCoop.Core.State
         public const double MinGapSeconds = 30.0;
 
         /// <summary>
-        /// How long a pending (peer-left) save may wait for the host's hero to be back in control
-        /// before it is dropped. Without this a request made while the host is at a bench or in a
+        /// How long a pending save (a host save after a peer left, or a guest save after the
+        /// session ended) may wait for the local hero to be back in control before it is
+        /// dropped. Without this a request made while the hero is at a bench, dead or in a
         /// cutscene could fire minutes later when the request is no longer relevant.
         /// </summary>
         public const double MaxPendingSeconds = 120.0;
 
         /// <summary>
-        /// Whether a save should be requested this tick.
+        /// Whether a host save should be requested this tick.
         /// </summary>
         /// <param name="enabled">The user has auto-save enabled and the periodic interval (minutes) is positive.</param>
         /// <param name="intervalSeconds">Minutes * 60; ignored when <paramref name="enabled"/> is false.</param>
@@ -88,20 +95,27 @@ namespace SilksongCoop.Core.State
             => pendingSince > 0.0 && now - pendingSince > MaxPendingSeconds;
 
         /// <summary>
-        /// True when a guest must skip the game's own disk save because it is playing in the host's world.
-        /// The host always saves; a guest never writes over its own slot while connected. A negative save
-        /// slot (the game's <c>user://</c>/<c>user:/</c> pseudo-slot used for config and tutorial data) is
-        /// not a save slot and is never suppressed.
+        /// True when a guest should save its own save slot now because a co-op session just
+        /// ended. Only the same loaded save the guest was playing is written, once the hero is
+        /// in control and no other save is in flight; the request expires after
+        /// <see cref="MaxPendingSeconds"/>.
         /// </summary>
-        public static bool ShouldSuppressGuestSave(bool isConnected, bool isGuest, bool hasLoadedSave, int saveSlot)
-            => isConnected && isGuest && hasLoadedSave && saveSlot >= 0;
-
-        /// <summary>
-        /// Same decision as the slot-aware overload when the save slot is not relevant (for example when
-        /// no <c>int</c> could be read from the call arguments).
-        /// </summary>
-        public static bool ShouldSuppressGuestSave(bool isConnected, bool isGuest, bool hasLoadedSave)
-            => isConnected && isGuest && hasLoadedSave;
+        /// <param name="now">Seconds, monotonic within the process (Unity unscaled time).</param>
+        /// <param name="pendingSince">When the guest session ended; 0 = none pending.</param>
+        /// <param name="saving">A save is currently in flight.</param>
+        /// <param name="sameLoadedSave">The loaded save is still the one the guest played in the session.</param>
+        /// <param name="inControl">The guest's hero is in a safe, controllable gameplay state.</param>
+        public static bool ShouldSaveGuestAfterSession(
+            double now,
+            double pendingSince,
+            bool saving,
+            bool sameLoadedSave,
+            bool inControl)
+        {
+            if (!inControl || saving || !sameLoadedSave) return false;
+            if (pendingSince <= 0.0) return false;
+            return now - pendingSince <= MaxPendingSeconds;
+        }
 
         /// <summary>
         /// Converts the configured interval in minutes to seconds; 0 and negative values mean "off".
