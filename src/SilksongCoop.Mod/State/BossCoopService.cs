@@ -173,7 +173,23 @@ namespace SilksongCoop.Mod.State
 
         private static void OnRulesChanged()
         {
-            // The next Tick re-evaluates the gate; nothing else to do here.
+            // A rule change must reach the boss that is already in the room: lowering the
+            // multiplier (or fixing it at 100) rescales the held/active boss back to its
+            // original HP instead of waiting for the next fight.
+            try
+            {
+                if (string.IsNullOrEmpty(_activeFightKey)) return;
+                var entry = BossCatalog.FindByKey(_activeFightKey);
+                if (entry == null) return;
+                var session = SilksongCoopPlugin.Instance?.SessionState;
+                int total = 1 + CountRemote(session);
+                int percent = BossScaling.PercentFor(total, CoopRules.BossHpPerExtraPlayerPercent, CoopRules.BossHpFixedPercent);
+                ApplyScalingToActiveBoss(entry, percent);
+            }
+            catch (Exception ex)
+            {
+                WarnThrottled($"{Prefix} OnRulesChanged scaling failed: {ex.Message}");
+            }
         }
 
         private static void ResetAll()
@@ -957,7 +973,10 @@ namespace SilksongCoop.Mod.State
         {
             try
             {
-                if (entry == null || percent == BossScaling.DefaultPercent) return;
+                if (entry == null) return;
+                // 100% is normally a no-op, but a boss already scaled by an earlier rule must be
+                // rescaled back to its original HP instead of keeping the old multiplier.
+                if (percent == BossScaling.DefaultPercent && !HasScaledRecord(entry)) return;
                 var enemies = HealthManager.EnumerateActiveEnemies();
                 if (enemies == null) return;
                 foreach (var hm in enemies)
@@ -971,6 +990,17 @@ namespace SilksongCoop.Mod.State
             {
                 WarnThrottled($"{Prefix} ApplyScalingToActiveBoss failed: {ex.Message}");
             }
+        }
+
+        private static bool HasScaledRecord(BossEntry entry)
+        {
+            foreach (var record in ScaledHp.Values)
+            {
+                if (string.Equals(record.Key, entry.Key, StringComparison.Ordinal) &&
+                    record.Percent != BossScaling.DefaultPercent)
+                    return true;
+            }
+            return false;
         }
 
         private static bool MatchesEntry(BossEntry entry, HealthManager hm)

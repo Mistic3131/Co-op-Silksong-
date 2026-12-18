@@ -296,25 +296,19 @@
   <text key="Rebind time limit: off">Лимит времени в коконе: выкл</text>
   <text key="Rebind time limit: {0} s">Лимит времени в коконе: {0} с</text>
   <text key="Rebinds per fight: {0}">Спасений за бой: {0}</text>
-  <!-- Rebind / session flow / waiting room strings used by their coordinators and overlays -->
+  <text key="Unknown command. {0}">Неизвестная команда. {0}</text>
+  <text key="Invalid arguments. {0}">Неверные аргументы. {0}</text>
+  <text key="Type / for commands">Введите / — команды</text>
+  <text key="Extra boss HP per extra player (0 = off)">Доп. HP босса за игрока (0 — выкл.)</text>
+  <text key="Fixed boss HP percent (0 = off)">Фиксированный HP босса, % (0 — выкл.)</text>
+  <text key="Boss waits for all players: on/off">Босс ждёт всех игроков: on/off</text>
+  <text key="Cocoon rescue (rebind): on/off">Спасение из кокона (rebind): on/off</text>
+  <text key="Cocoon time limit, s (0 = no limit)">Лимит времени в коконе, с (0 — нет)</text>
+  <text key="Rescues per player per fight">Спасений на игрока за бой</text>
+  <!-- Rebind / downed strings used by their coordinators and overlays -->
   <text key="You are down — a friend can Bind at your cocoon to free you">Вы повержены — напарник может применить Bind у вашего кокона, чтобы освободить вас</text>
   <text key="You are down — watching your partner">Вы повержены — наблюдение за напарником</text>
   <text key="The boss was beaten: back in">Босс повержен: возвращение в игру</text>
-  <text key="The co-op session has started - let's go!">Кооп-сессия началась — вперёд!</text>
-  <text key="The host started the session - go!">Хост запустил сессию — вперёд!</text>
-  <text key="The host started a new game - the opening plays together!">Хост начал новую игру — пролог проходим вместе!</text>
-  <text key="WAITING ROOM">ЗАЛ ОЖИДАНИЯ</text>
-  <text key="Player">Игрок</text>
-  <text key="(host)">(хост)</text>
-  <text key="(you)">(вы)</text>
-  <text key="Waiting for players...">Ожидание игроков...</text>
-  <text key="New save: you all watch the opening together">Новое сохранение: пролог смотрим все вместе</text>
-  <text key="Start">Старт</text>
-  <text key="Everyone's game starts at the same moment.">Игра начнётся у всех одновременно.</text>
-  <text key="Session started.">Сессия началась.</text>
-  <text key="Starting...">Запуск...</text>
-  <text key="Waiting for the host to start...">Ожидание запуска хостом...</text>
-  <text key="Press Start when everyone is here">Нажмите «Старт», когда все на месте</text>
-  <text key="Waiting for the host">Ожидание хоста</text>
-  <text key="Load your save behind this window to be ready.">Загрузите сохранение под этим окном, чтобы быть готовым.</text>
+  <text key="Partner revive failed — reviving at the last bench.">Возрождение у напарника не удалось — возрождаемся у последней скамейки.</text>
+  <text key="Moved to the host">Перенесены к хосту</text>
 </translations>

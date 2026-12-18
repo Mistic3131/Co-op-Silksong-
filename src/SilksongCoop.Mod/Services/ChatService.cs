@@ -35,6 +35,8 @@ namespace SilksongCoop.Mod.Services
         private static int _lastAppliedRulesRevision = -1;
         private static bool _wasConnected;
         private static bool _tickErrorLogged;
+        private static SessionStatus _observedStatus = SessionStatus.Disconnected;
+        private static SessionRole _observedRole = SessionRole.None;
 
         private static readonly ChatSendLimiter _sendLimiter = new ChatSendLimiter();
         private static readonly RateLimiter _incomingLimiter = new RateLimiter(10, 5);
@@ -76,7 +78,10 @@ namespace SilksongCoop.Mod.Services
             _hostRulesRevision = 1;
             _wasConnected = false;
             _tickErrorLogged = false;
-            ResetSessionState(resetRevision: true);
+            ResetSessionState(resetRevision: true, resetRules: true);
+            var initialSession = plugin.SessionState;
+            _observedStatus = initialSession?.Status ?? SessionStatus.Disconnected;
+            _observedRole = initialSession?.Role ?? SessionRole.None;
             SilksongCoopPlugin.LogInfo("[Chat] Chat and host rules sync installed.");
         }
 
@@ -93,6 +98,7 @@ namespace SilksongCoop.Mod.Services
             {
                 var plugin = _plugin;
                 var session = plugin.SessionState;
+                if (session != null) TrackSession(session);
                 bool connected = session != null && session.IsConnected;
 
                 if (!connected)
@@ -175,10 +181,12 @@ namespace SilksongCoop.Mod.Services
 
             ResetSessionState(resetRevision: true);
             _wasConnected = false;
+            _observedStatus = SessionStatus.Disconnected;
+            _observedRole = SessionRole.None;
             _plugin = null;
         }
 
-        private static void ResetSessionState(bool resetRevision)
+        private static void ResetSessionState(bool resetRevision, bool resetRules = false)
         {
             _peerAckedRevision.Clear();
             _peerLastRulesSentAt.Clear();
@@ -189,7 +197,31 @@ namespace SilksongCoop.Mod.Services
             _sendLimiter.Reset();
             _incomingLimiter.Clear();
             _lastAppliedRulesRevision = -1;
+            if (resetRules) CoopRules.ResetToDefaults();
             if (resetRevision) _hostRulesRevision = 1;
+        }
+
+        /// <summary>
+        /// Detects the start of a new session or a role change (disconnected -> hosting or
+        /// connecting, or host <-> client) and restores the default co-op rules for it.
+        /// Staying in the same active session (hosting while a guest reconnects, first guest
+        /// joining a host, spectator/team-wipe transitions) deliberately keeps the rules the
+        /// host already configured.
+        /// </summary>
+        private static void TrackSession(CoopSessionState session)
+        {
+            SessionStatus status = session.Status;
+            SessionRole role = session.Role;
+
+            bool roleChanged = role != _observedRole;
+            bool startsSession = status == SessionStatus.Hosting || status == SessionStatus.Connecting;
+            if (startsSession && (_observedStatus == SessionStatus.Disconnected || roleChanged))
+            {
+                ResetSessionState(resetRevision: false, resetRules: true);
+            }
+
+            _observedStatus = status;
+            _observedRole = role;
         }
 
         /// <summary>
@@ -263,18 +295,20 @@ namespace SilksongCoop.Mod.Services
 
             var session = plugin.SessionState;
             var transport = plugin.ActiveTransport;
-            if (session == null || !session.IsConnected || !session.IsHost || transport == null) return;
+            if (session == null || !session.IsHost || transport == null) return;
+
+            bool hosting = session.Status == SessionStatus.Hosting;
+            if (!session.IsConnected && !hosting) return;
 
             var peers = session.RemotePeerIds;
+            if (peers == null || peers.Count == 0) return;
+
             float now = Time.unscaledTime;
-            if (peers != null)
+            for (int i = 0; i < peers.Count; i++)
             {
-                for (int i = 0; i < peers.Count; i++)
-                {
-                    ulong id = peers[i].Value;
-                    _peerAckedRevision.Remove(id);
-                    _peerLastRulesSentAt[id] = now;
-                }
+                ulong id = peers[i].Value;
+                _peerAckedRevision.Remove(id);
+                _peerLastRulesSentAt[id] = now;
             }
 
             var packet = CoopRules.CreatePacket(_hostRulesRevision);
@@ -317,7 +351,11 @@ namespace SilksongCoop.Mod.Services
             }
 
             if (!_incomingLimiter.TryConsume(peer)) return true;
-            CoopChat.ShowPlayer(packet.Sender.Trim(), packet.Text.Trim());
+            string sender = string.IsNullOrWhiteSpace(peer.DisplayName)
+                ? packet.Sender.Trim()
+                : SanitizeSender(peer.DisplayName);
+            if (sender.Length == 0) sender = packet.Sender.Trim();
+            CoopChat.ShowPlayer(sender, packet.Text.Trim());
             return true;
         }
 
@@ -459,7 +497,14 @@ namespace SilksongCoop.Mod.Services
 
                 var plugin = _plugin;
                 var session = plugin?.SessionState;
-                if (plugin == null || session == null || !session.IsConnected)
+                if (plugin == null || session == null)
+                {
+                    CoopChat.ShowSystem(Loc.T("Not connected"));
+                    return;
+                }
+
+                bool hosting = session.IsHost && session.Status == SessionStatus.Hosting;
+                if (!session.IsConnected && !hosting)
                 {
                     CoopChat.ShowSystem(Loc.T("Not connected"));
                     return;
@@ -468,6 +513,12 @@ namespace SilksongCoop.Mod.Services
                 if (ChatCommands.IsCommand(text))
                 {
                     HandleCommand(session, text);
+                    return;
+                }
+
+                if (!session.IsConnected)
+                {
+                    CoopChat.ShowSystem(Loc.T("Not connected"));
                     return;
                 }
 
@@ -535,7 +586,7 @@ namespace SilksongCoop.Mod.Services
                 }
                 else
                 {
-                    CoopChat.ShowSystem(Loc.T("Usage: /set bosshp N | /set bosshpfixed N | /set bosswait on|off | /set rebind on|off | /set rebindtime N | /set rebinds N"));
+                    ShowCommandUsage(command.Kind);
                 }
                 return;
             }
@@ -543,7 +594,7 @@ namespace SilksongCoop.Mod.Services
             string? confirmation = ApplyHostCommand(command);
             if (confirmation == null)
             {
-                CoopChat.ShowSystem(Loc.T("Usage: /set bosshp N | /set bosshpfixed N | /set bosswait on|off | /set rebind on|off | /set rebindtime N | /set rebinds N"));
+                ShowCommandUsage(command.Kind);
                 return;
             }
 
@@ -551,6 +602,23 @@ namespace SilksongCoop.Mod.Services
             BroadcastHostRules();
             CoopChat.AnnounceSystem(confirmation);
             SilksongCoopPlugin.LogInfo($"[Chat] Host rule change '{text}' -> {confirmation}");
+        }
+
+        private static void ShowCommandUsage(ChatCommandKind kind)
+        {
+            string usage = Loc.Translate(Loc.Current, ChatCommands.UsageHint);
+            if (kind == ChatCommandKind.UnknownCommand)
+            {
+                CoopChat.ShowSystem(Loc.T("Unknown command. {0}", usage));
+            }
+            else if (kind == ChatCommandKind.InvalidArguments)
+            {
+                CoopChat.ShowSystem(Loc.T("Invalid arguments. {0}", usage));
+            }
+            else
+            {
+                CoopChat.ShowSystem(usage);
+            }
         }
 
         private static string? ApplyHostCommand(in ChatCommand command)

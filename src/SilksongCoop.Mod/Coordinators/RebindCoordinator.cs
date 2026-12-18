@@ -412,7 +412,8 @@ namespace SilksongCoop.Mod.Coordinators
                 if (!entered)
                 {
                     SilksongCoopPlugin.LogWarn(
-                        $"[Rebind] down without a death-lifecycle partner latch (state={_deathCoordinator.CurrentState})");
+                        $"[Rebind] down refused: no death-lifecycle partner latch (state={_deathCoordinator.CurrentState})");
+                    return false;
                 }
             }
 
@@ -867,9 +868,12 @@ namespace SilksongCoop.Mod.Coordinators
                     foreach (var item in news) if (item.Kind == RebindCocoonKind.Down) accepted = true;
                     if (accepted)
                     {
+                        // The host's /set rebindtime rule owns the window: a guest's packet may
+                        // carry an older value (sent before the rule reached it).
+                        float windowSeconds = CoopRules.RebindTimeSeconds;
                         var sender = new NetworkPeerId(senderId);
-                        _deathCoordinator.OnRemotePartnerDowned(sender, packet.X, packet.Y, packet.WindowSeconds);
-                        RegisterRemoteDown(senderId, packet.X, packet.Y, packet.SceneHash, packet.WindowSeconds, packet.PassedSeconds);
+                        _deathCoordinator.OnRemotePartnerDowned(sender, packet.X, packet.Y, windowSeconds);
+                        RegisterRemoteDown(senderId, packet.X, packet.Y, packet.SceneHash, windowSeconds, packet.PassedSeconds);
                         var newsPacket = new RebindCocoonPacket
                         {
                             Kind = (byte)RebindCocoonKind.Down,
@@ -877,7 +881,7 @@ namespace SilksongCoop.Mod.Coordinators
                             X = packet.X,
                             Y = packet.Y,
                             PassedSeconds = packet.PassedSeconds,
-                            WindowSeconds = packet.WindowSeconds,
+                            WindowSeconds = windowSeconds,
                             SceneHash = packet.SceneHash
                         };
                         // The downed peer learns its down was accepted (with the host's window);
@@ -1078,8 +1082,7 @@ namespace SilksongCoop.Mod.Coordinators
             if (!_downed && !_watchActive && !_heroHeld) return false;
             _rooms.Clear();
             ClearRemoteCocoons();
-            StartRealDeathCore(HeroController.instance, backToCocoon: true);
-            return true;
+            return StartRealDeathCore(HeroController.instance, backToCocoon: true);
         }
 
         /// <summary>
@@ -1108,6 +1111,30 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn($"[Rebind] EnsureAliveAfterRestore error: {ex.Message}");
             }
+        }
+
+        /// <summary>Puts the restored hero on safe ground next to a friend (or next to their last position).</summary>
+        private static void PlaceHeroNearFriend(HeroController hero, (float x, float y)? friend)
+        {
+            RestoreHeroVisuals(hero);
+            if (!friend.HasValue) return;
+            float px = friend.Value.x + 1f;
+            float py = friend.Value.y;
+            try
+            {
+                var prober = SilksongCoopPlugin.Instance?.GroundProber;
+                if (prober != null && prober.TryFindSafeGround(friend.Value.x, friend.Value.y, out float safeX, out float safeY))
+                {
+                    px = safeX;
+                    py = safeY;
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Rebind] safe ground lookup error: {ex.Message}");
+            }
+            hero.transform.position = new Vector3(px, py, hero.transform.position.z);
+            try { hero.Body.linearVelocity = Vector2.zero; } catch { }
         }
 
         /// <summary>A rescue Bind given up before it finished: what it healed so far goes to this player after all.</summary>
@@ -1207,7 +1234,7 @@ namespace SilksongCoop.Mod.Coordinators
         /// released, the hero put back at the death spot, and Die is started with the bypass
         /// flag set so the prefix lets this one through.
         /// </summary>
-        private void StartRealDeathCore(HeroController? hero, bool backToCocoon)
+        private bool StartRealDeathCore(HeroController? hero, bool backToCocoon)
         {
             bool wasWatching = _watchActive;
             bool wasDown = _downed;
@@ -1224,27 +1251,30 @@ namespace SilksongCoop.Mod.Coordinators
 
             if (wasWatching)
             {
-                _deathCoordinator.HoldSpectatingCountdown = false;
                 SilksongCoopPlugin.Instance?.ExitSpectatorMode();
             }
 
+            // A held death (cocoon / watch / pending partner revive) becomes a real one: the
+            // state goes back to Alive and the next PlayerDead hook is let through instead of
+            // being suppressed back into spectator mode. TeamWipe keeps its state so its
+            // single death path still runs.
+            try { _deathCoordinator.PrepareForRealDeath(); }
+            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[Rebind] PrepareForRealDeath error: {ex.Message}"); }
+
             if (hero == null || hero.gameObject == null)
             {
-                try { _deathCoordinator.EndDownedAsDeath(); } catch { }
-                return;
+                return false;
             }
 
             RestoreHeroVisuals(hero);
             if (backToCocoon && wasDown) hero.transform.position = RebindLook.SelfLastPosition;
-
-            try { _deathCoordinator.EndDownedAsDeath(); }
-            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[Rebind] EndDownedAsDeath error: {ex.Message}"); }
 
             _takesDeathBypass = true;
             var routine = DeathCall(hero);
             if (routine != null) hero.StartCoroutine(routine);
             else _takesDeathBypass = false;
             SilksongCoopPlugin.LogInfo("[Rebind] no rescue: the death goes on");
+            return routine != null;
         }
 
         private static IEnumerator? DeathCall(HeroController hero)
@@ -1341,7 +1371,7 @@ namespace SilksongCoop.Mod.Coordinators
             bool entered = SilksongCoopPlugin.Instance?.TryEnterSpectatorMode() == true;
             if (!entered)
             {
-                _deathCoordinator.HoldSpectatingCountdown = false;
+                try { _deathCoordinator.PrepareForRealDeath(); } catch { }
                 return false;
             }
             _watchActive = true;
@@ -1378,6 +1408,13 @@ namespace SilksongCoop.Mod.Coordinators
         {
             try
             {
+                if (SilksongCoopPlugin.Instance?.DeathCoordinator?.CurrentState == DeathState.TeamWipe)
+                {
+                    // The team wipe handler (ReviveLifecycleCoordinator.TriggerTeamWipe) runs
+                    // TryHandleTeamWipeFromDown -> StartRealDeathCore; starting another death
+                    // here would run two PlayerDead paths at once.
+                    return;
+                }
                 if (_downed)
                 {
                     // Everyone is down: the cocoon is no rescue after all.
@@ -1419,14 +1456,13 @@ namespace SilksongCoop.Mod.Coordinators
             if (hero != null && hero.gameObject != null)
             {
                 var friend = FriendInRoom();
-                RestoreHeroVisuals(hero);
-                if (friend.HasValue) hero.transform.position = new Vector3(friend.Value.x + 1f, friend.Value.y, hero.transform.position.z);
+                PlaceHeroNearFriend(hero, friend);
                 RefillAndSync(hero);
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else
             {
-                try { _deathCoordinator.LeaveDowned(); } catch { }
+                try { _deathCoordinator.PrepareForRealDeath(); } catch { }
             }
             CoopChat.ShowSystem(Loc.T("The boss was beaten: back in"));
             SilksongCoopPlugin.LogInfo("[Rebind] the boss was beaten: back in");
@@ -1450,14 +1486,13 @@ namespace SilksongCoop.Mod.Coordinators
 
             if (hero != null && hero.gameObject != null)
             {
-                RestoreHeroVisuals(hero);
-                if (friend.HasValue) hero.transform.position = new Vector3(friend.Value.x + 1f, friend.Value.y, hero.transform.position.z);
+                PlaceHeroNearFriend(hero, friend);
                 RefillAndSync(hero);
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else
             {
-                try { _deathCoordinator.LeaveDowned(); } catch { }
+                try { _deathCoordinator.PrepareForRealDeath(); } catch { }
             }
 
             if (_host) BroadcastNews(_rooms.Risen(localId));

@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.18";
+        public const string PluginVersion = "4.1.19";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -124,7 +124,7 @@ namespace SilksongCoop.Mod
         private uint _sceneGeneration;
         private int? _departedSceneHandle;
 
-        private bool IsSaveReady
+        internal bool IsSaveReady
         {
             get
             {
@@ -206,7 +206,10 @@ namespace SilksongCoop.Mod
         // BUG-A1: true while the mod itself disabled the hero's physics (EnterSpectatorMode).
         // The game's bench-respawn flow never restores OUR disables, so OnBenchRespawnCompleted
         // must undo them — otherwise the hero falls through geometry with no input.
-        public readonly Services.SpectatorState Spectator = new Services.SpectatorState();
+        // One source of truth: the state owned by ReviveLifecycleCoordinator (a second copy
+        // here was never written and made every Spectator.IsActive check silently false).
+        private readonly Services.SpectatorState _spectatorFallback = new Services.SpectatorState();
+        public Services.SpectatorState Spectator => ReviveCoordinator?.Spectator ?? _spectatorFallback;
 
         // Components the mod itself disabled when entering spectator mode. Restoring only
         // these avoids re-enabling colliders/renderers the game disabled for its own reasons.
@@ -542,8 +545,6 @@ namespace SilksongCoop.Mod
             DontDestroyOnLoad(uiGo);
             MenuUI = uiGo.AddComponent<CoopMenuUI>();
             MenuUI.Initialize(SessionState, SteamTransport, UdpTransport, Keybinds, QualityPresets);
-            try { Coordinators.SessionFlowCoordinator.EnsureInstalled(SessionState); }
-            catch (Exception ex) { Logger.LogWarning($"[SessionFlow] install failed: {ex.Message}"); }
             try
             {
                 if (_sessionService != null)
@@ -1189,8 +1190,6 @@ namespace SilksongCoop.Mod
                 PumpPeerReadiness();
                 PacketRouter?.DrainDeferredPackets();
                 _sessionService?.Update();
-                try { Coordinators.SessionFlowCoordinator.Instance?.Tick(); }
-                catch (Exception ex) { Logger.LogWarning($"[SessionFlow] Tick failed: {ex.Message}"); }
                 _networkOrchestrator?.Update();
                 foreach (var orch in _orchestrators)
                 {
@@ -1205,6 +1204,7 @@ namespace SilksongCoop.Mod
                 catch (Exception ex) { Logger.LogWarning($"[AutoSave] Tick failed: {ex.Message}"); }
                 try { SilksongCoop.Mod.Hooks.CutsceneHooks.Tick(); }
                 catch (Exception ex) { Logger.LogWarning($"[Cutscene] Tick failed: {ex.Message}"); }
+                SilksongCoop.Mod.State.LateJoinTeleport.Tick();
                 SilksongCoop.Mod.State.WalletCocoonController.Tick();
 
 
@@ -1279,12 +1279,6 @@ namespace SilksongCoop.Mod
                 Logger.LogError($"[Coop] Exception in Update: {ex.Message}\n{ex.StackTrace}");
             }
         }
-
-        /// <summary>
-        /// SessionFlow forces a new game on a guest (shared opening). The game swaps PlayerData in
-        /// place; that must not be read as a save switch in gameplay (which disconnects the session).
-        /// </summary>
-        internal void ResetSaveScopeTrackingForNewGame() => _sessionSaveScope.Reset();
 
         internal void OnLeavingSave()
         {
@@ -1527,7 +1521,6 @@ namespace SilksongCoop.Mod
                 try { SilksongCoop.Mod.Hooks.CutsceneHooks.Uninstall(); } catch { }
                 SilksongCoop.Mod.State.WalletCocoonController.Uninstall();
                 SilksongCoop.Mod.State.PlayerLookService.Uninstall();
-                try { Coordinators.SessionFlowCoordinator.Uninstall(); } catch { }
 
                 // The spawner, enemy sync and menu are separate DontDestroyOnLoad objects;
                 // destroying only the plugin's own GameObject leaked them into a reloaded

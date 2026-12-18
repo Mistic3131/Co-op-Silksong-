@@ -3155,8 +3155,15 @@ namespace SilksongCoop.Mod.State
                     }
                     else
                     {
-                        // Seed the cache with the scene's initial state. Broadcasting every
-                        // unchanged item on load would flood the reliable channel.
+                        // Seed the cache with the scene's initial state. Only the "on" values
+                        // of the host's world (a door, lever, chest or cache opened earlier,
+                        // in this session or in the host's save) are announced and recorded
+                        // for replay, so a guest entering the room sees the same opened world;
+                        // "off" values are seeded silently to keep the channel quiet.
+                        if (value == 1 && ShouldBroadcastPersistentSeed())
+                        {
+                            OnLocalPersistentState(item.GetSceneName(), item.GetId(), PersistentValueType.Bool, value);
+                        }
                         RememberPersistentValue(pair.Key, PersistentValueType.Bool, value);
                     }
                 }
@@ -3229,6 +3236,19 @@ namespace SilksongCoop.Mod.State
             {
             }
             return rock.geoRockData != null ? rock.geoRockData.hitsLeft : 0;
+        }
+
+        /// <summary>
+        /// Whether scene-seed "on" persistent values are announced: always while solo (the
+        /// replay cache keeps them for the next join), and only as host during a session
+        /// (a guest never pushes its own save's world state onto the host).
+        /// </summary>
+        private static bool ShouldBroadcastPersistentSeed()
+        {
+            var session = SilksongCoopPlugin.Instance?.SessionState;
+            if (session == null) return false;
+            if (session.IsConnected != true) return true;
+            return session.IsHost == true;
         }
 
         /// <summary>

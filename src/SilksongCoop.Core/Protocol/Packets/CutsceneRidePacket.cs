@@ -1,4 +1,5 @@
 using System;
+using SilksongCoop.Core.Progression;
 
 namespace SilksongCoop.Core.Protocol.Packets
 {
@@ -71,22 +72,25 @@ namespace SilksongCoop.Core.Protocol.Packets
 
         /// <summary>
         /// Validates the packet's fields: a known kind, bounded control-free text, a state
-        /// packet naming its cutscene and state, and a non-zero sequence (0 is reserved).
+        /// packet naming its cutscene and state. Seq 0 on a state packet marks a press step
+        /// ("from&lt;sep&gt;to", see <see cref="CutscenePress"/>); every other state carries its
+        /// run's non-zero sequence, and a skip carries its non-zero skip count.
         /// </summary>
         public static bool Validate(CutsceneRidePacket packet)
         {
             bool isState = packet.Kind == (byte)CutsceneRideKind.State;
             bool isSkip = packet.Kind == (byte)CutsceneRideKind.Skip;
             if (!isState && !isSkip) return false;
-
             if (!IsValidRequired(packet.Scene, MaxSceneLength, MaxSceneBytes)) return false;
             if (!IsValidOptional(packet.Name, MaxNameLength)) return false;
             if (!IsValidOptional(packet.State, MaxStateLength)) return false;
-            if (packet.Seq == 0) return false;
-
             if (isState)
-                return !string.IsNullOrEmpty(packet.Name) && !string.IsNullOrEmpty(packet.State);
-
+            {
+                if (string.IsNullOrEmpty(packet.Name) || string.IsNullOrEmpty(packet.State)) return false;
+                if (packet.Seq == 0) return CutscenePress.Decode(packet.State) != null;
+                return true;
+            }
+            if (packet.Seq == 0) return false;
             return string.IsNullOrEmpty(packet.Name) && string.IsNullOrEmpty(packet.State);
         }
 

@@ -23,13 +23,19 @@ namespace SilksongCoop.Mod.State
             public PlayMakerFSM? Fsm;
             public CutsceneRun Run = null!;
             public Action<FsmState> Handler = null!;
-            // Latest state a partner reported while the FSM was not bound yet (the cutscene
-            // object activates a little after the scene load): applied as soon as Attach runs.
-            public ushort PendingSeq;
-            public string? PendingState;
+            // States a partner reported while the FSM was not bound yet (the cutscene object
+            // activates a little after the scene load) or while the hero was in a transition:
+            // kept in order and applied as soon as this game's FSM can take them.
+            public readonly List<(ushort Seq, string State, bool FromHost)> Pending =
+                new List<(ushort, string, bool)>();
         }
 
+        private const int MaxPendingStates = 32;
         private static readonly List<Watched> WatchedList = new List<Watched>();
+        // Press steps that arrived while the hero was in a room transition or before the
+        // FSM was bound: retried in Tick instead of being dropped.
+        private static readonly List<(string Entry, string From, string To)> PendingPresses =
+            new List<(string, string, string)>();
         private static string? _scene;
         private static float _nextFind;
         private static bool _following;
@@ -55,6 +61,37 @@ namespace SilksongCoop.Mod.State
         /// <summary>Stops watching and clears every run (plugin unload / scene reset).</summary>
         public static void Stop() => Start();
 
+        /// <summary>Rebuilds the watcher list when the active scene changed (no-op otherwise).</summary>
+        internal static void EnsureActiveScene()
+        {
+            try
+            {
+                if (GameManager.SilentInstance == null) return;
+                string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                EnsureScene(scene);
+            }
+            catch { /* ignore */ }
+        }
+
+        private static void EnsureScene(string scene)
+        {
+            if (string.Equals(scene, _scene, StringComparison.Ordinal)) return;
+            StopScene();
+            _scene = scene;
+            if (string.IsNullOrEmpty(scene)) return;
+            // Rides are personal: never followed, never watched.
+            foreach (var entry in CutsceneCatalog.FollowedInRoom(scene))
+            {
+                if (RideRule.IsRide(entry)) continue;
+                if (RideRule.IsTravelScene(scene)) continue;
+                WatchedList.Add(new Watched
+                {
+                    Entry = entry,
+                    Run = new CutsceneRun(entry)
+                });
+            }
+        }
+
         /// <summary>Every frame: a new room's cutscenes are watched once their objects load.</summary>
         public static void Tick()
         {
@@ -62,25 +99,19 @@ namespace SilksongCoop.Mod.State
             {
                 if (GameManager.SilentInstance == null) return;
                 string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
-                if (!string.Equals(scene, _scene, StringComparison.Ordinal))
-                {
-                    StopScene();
-                    _scene = scene;
-                    if (string.IsNullOrEmpty(scene)) return;
-                    // Rides are personal: never followed, never watched.
-                    foreach (var entry in CutsceneCatalog.FollowedInRoom(scene))
-                    {
-                        if (RideRule.IsRide(entry)) continue;
-                        if (RideRule.IsTravelScene(scene)) continue;
-                        WatchedList.Add(new Watched
-                        {
-                            Entry = entry,
-                            Run = new CutsceneRun(entry)
-                        });
-                    }
-                }
+                EnsureScene(scene);
 
                 if (WatchedList.Count == 0) return;
+
+                // Pending partner states are retried every frame: once the room change is over
+                // (and the FSM is active) they are applied in order instead of being dropped.
+                for (int i = 0; i < WatchedList.Count; i++)
+                {
+                    var w = WatchedList[i];
+                    if (w.Pending.Count > 0 && w.Fsm != null) PumpPending(w);
+                }
+                PumpPendingPresses();
+
                 if (Time.unscaledTime < _nextFind) return;
                 _nextFind = Time.unscaledTime + 0.25f;
 
@@ -110,6 +141,7 @@ namespace SilksongCoop.Mod.State
             }
 
             WatchedList.Clear();
+            PendingPresses.Clear();
             _nextFind = 0f;
         }
 
@@ -120,27 +152,24 @@ namespace SilksongCoop.Mod.State
             fsm.Fsm.StateChanged += w.Handler;
             SilksongCoopPlugin.LogInfo($"[Cutscene] Watching '{w.Entry.Name}' ({w.Entry.Object} / {w.Entry.Fsm}, state '{fsm.ActiveStateName}') in {_scene}");
 
+            // Partner states that arrived before the watcher was bound (the cutscene object
+            // loads slightly after the scene) are applied first: a cutscene that is already in
+            // its start state here must follow the partner's run instead of becoming a second
+            // leader of its own copy.
+            if (w.Pending.Count > 0) PumpPending(w);
+
             // A cutscene that is already in its start state when the FSM is found (the room
-            // loaded straight into it): its run starts here so the room is told.
+            // loaded straight into it) and did not follow the partner: its run starts here so
+            // the room is told.
             try
             {
                 string? active = fsm.ActiveStateName;
-                if (!string.IsNullOrEmpty(active) && Contains(w.Entry.Start, active!))
+                if (!w.Run.Started && !string.IsNullOrEmpty(active) && Contains(w.Entry.Start, active!))
                     OnStateChanged(w, fsm, null);
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[Cutscene] Attach state check error: {ex.Message}");
-            }
-
-            // A state that arrived before the watcher was bound (the cutscene object loads
-            // slightly after the scene) is applied now instead of being dropped.
-            if (w.PendingState != null)
-            {
-                string pending = w.PendingState;
-                ushort pendingSeq = w.PendingSeq;
-                w.PendingState = null;
-                ApplyFollow(w, pendingSeq, pending);
             }
         }
 
@@ -185,13 +214,19 @@ namespace SilksongCoop.Mod.State
         }
 
         /// <summary>Another game's player pressed on from a state this game's FSM is in.</summary>
-        public static void Press(PlayMakerFSM fsm, (string From, string To) step)
+        public static void Press(CutsceneEntry entry, PlayMakerFSM? fsm, (string From, string To) step)
         {
             try
             {
-                if (fsm == null || !fsm.isActiveAndEnabled) return;
+                if (MidRoomChange() || fsm == null || !fsm.isActiveAndEnabled)
+                {
+                    // The hero is still in a room transition or the FSM is not bound yet: keep
+                    // the step and retry in Tick instead of dropping it.
+                    if (PendingPresses.Count >= 16) PendingPresses.RemoveAt(0);
+                    PendingPresses.Add((entry.Name, step.From, step.To));
+                    return;
+                }
                 if (!CutscenePress.Moves(step, fsm.ActiveStateName)) return;
-                if (MidRoomChange()) return;
                 SetStateFollowing(fsm, step.To);
                 SilksongCoopPlugin.LogInfo($"[Cutscene] Takes another player's press: {step.From} -> {step.To}");
             }
@@ -201,23 +236,47 @@ namespace SilksongCoop.Mod.State
             }
         }
 
+        private static void PumpPendingPresses()
+        {
+            if (PendingPresses.Count == 0) return;
+            int count = PendingPresses.Count;
+            for (int i = 0; i < count && PendingPresses.Count > 0; i++)
+            {
+                var item = PendingPresses[0];
+                PendingPresses.RemoveAt(0);
+                if (MidRoomChange())
+                {
+                    PendingPresses.Add(item);
+                    continue;
+                }
+                var w = FindWatched(item.Entry);
+                PlayMakerFSM? fsm = w?.Fsm;
+                if (fsm == null && CutsceneCatalog.Find(item.Entry) is { } entry) fsm = Find(entry);
+                if (fsm == null || !fsm.isActiveAndEnabled) continue;
+                if (!CutscenePress.Moves((item.From, item.To), fsm.ActiveStateName)) continue;
+                SetStateFollowing(fsm, item.To);
+                SilksongCoopPlugin.LogInfo($"[Cutscene] Takes another player's press (retried): {item.From} -> {item.To}");
+            }
+        }
+
         /// <summary>Another game's cutscene entered a state: this game's FSM goes there.</summary>
-        public static void Follow(CutsceneEntry entry, ushort seq, string state)
+        public static void Follow(CutsceneEntry entry, ushort seq, string state, bool fromHost = false)
         {
             try
             {
                 if (!RideRule.FollowsHere(entry, _scene)) return;
                 var w = FindWatched(entry.Name);
-                if (w == null) return;
-                if (w.Fsm == null)
+                if (w == null)
                 {
-                    // The FSM is not bound yet (its object activates slightly after the scene
-                    // load): keep the latest state and apply it when Attach runs.
-                    w.PendingSeq = seq;
-                    w.PendingState = state;
-                    return;
+                    // The watcher list may be stale right after a scene change (a packet can
+                    // arrive before the next Tick rebuilds it): rebuild for the active scene.
+                    EnsureActiveScene();
+                    w = FindWatched(entry.Name);
                 }
-                ApplyFollow(w, seq, state);
+                if (w == null) return;
+                w.Pending.Add((seq, state, fromHost));
+                while (w.Pending.Count > MaxPendingStates) w.Pending.RemoveAt(0);
+                if (w.Fsm != null) PumpPending(w);
             }
             catch (Exception ex)
             {
@@ -225,12 +284,50 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private static void ApplyFollow(Watched w, ushort seq, string state)
+        /// <summary>Applies queued partner states in order once this game's FSM can take them.</summary>
+        private static void PumpPending(Watched w)
+        {
+            var fsm = w.Fsm;
+            if (fsm == null || !fsm.isActiveAndEnabled || MidRoomChange()) return;
+            int guard = 0;
+            while (w.Pending.Count > 0 && guard++ < MaxPendingStates)
+            {
+                var item = w.Pending[0];
+                w.Pending.RemoveAt(0);
+                ApplyFollow(w, item.Seq, item.State, item.FromHost);
+            }
+        }
+
+        private static void ApplyFollow(Watched w, ushort seq, string state, bool fromHost)
         {
             try
             {
                 var fsm = w.Fsm;
                 if (fsm == null || !fsm.isActiveAndEnabled || MidRoomChange()) return;
+
+                bool ends = string.Equals(state, w.Entry.Release, StringComparison.Ordinal) ||
+                            string.Equals(state, w.Entry.Cancel, StringComparison.Ordinal);
+                if (ends)
+                {
+                    // A release/cancel state is applied even when it is also listed as a skip
+                    // state: without it the followed run never finishes and the hero stays
+                    // locked out of control.
+                    if (w.Run.Started && !w.Run.Leads)
+                    {
+                        ReleaseHero(w.Entry, state);
+                        w.Run.Reset();
+                    }
+                    return;
+                }
+
+                if (fromHost && w.Run.Leads)
+                {
+                    // The host's run wins over this game's own copy of the same cutscene:
+                    // yield to it and follow its states from here on.
+                    w.Run.Yield();
+                    SilksongCoopPlugin.LogInfo($"[Cutscene] '{w.Entry.Name}' yields to the host's run at '{state}'");
+                }
+
                 if (!w.Run.Follows(seq, state, fsm.ActiveStateName)) return;
 
                 bool starting = !w.Run.Started;
@@ -265,6 +362,9 @@ namespace SilksongCoop.Mod.State
             return null;
         }
 
+        /// <summary>The FSM already bound to a watched cutscene of this room, or null.</summary>
+        internal static PlayMakerFSM? BoundFsm(string name) => FindWatched(name)?.Fsm;
+
         private static void SetStateFollowing(PlayMakerFSM fsm, string state)
         {
             _following = true;
@@ -278,19 +378,27 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        /// <summary>Moves an FSM to a state with the helper method if present, else SetState.</summary>
+        /// <summary>
+        /// Moves an FSM to a state the way the FSM's own update would: on PlayMaker's
+        /// execution stack, so an event a state action sends on entering stops the state's
+        /// later actions and the step is taken at once after (a bare SetState runs the whole
+        /// new state's actions out of order).
+        /// </summary>
         internal static void SetStateSafe(PlayMakerFSM fsm, string state)
         {
             if (fsm?.Fsm == null) return;
             try
             {
-                if (ToggleSetStateAsUpdate(fsm, state)) return;
-            }
-            catch { /* fall through */ }
-
-            try
-            {
-                fsm.Fsm.SetState(state);
+                FsmExecutionStack.PushFsm(fsm.Fsm);
+                try
+                {
+                    fsm.Fsm.SetState(state);
+                    fsm.Fsm.UpdateStateChanges();
+                }
+                finally
+                {
+                    FsmExecutionStack.PopFsm();
+                }
             }
             catch (Exception ex)
             {
@@ -328,7 +436,7 @@ namespace SilksongCoop.Mod.State
                     if (!Contains(CutscenePress.ListenerTypes, type.Name)) continue;
                     foreach (var field in CutscenePress.PressFields)
                     {
-                        var f = type.GetField(field, BindingFlags.Public | BindingFlags.Instance);
+                        var f = type.GetField(field, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
                         if (f != null && f.GetValue(action) is FsmEvent ev && ev.Name != null)
                             pressEvents.Add(ev.Name);
                     }
@@ -353,7 +461,12 @@ namespace SilksongCoop.Mod.State
 
         private static bool MidRoomChange()
         {
-            try { return HeroController.SilentInstance is { cState.transitioning: true }; }
+            try
+            {
+                if (HeroController.SilentInstance is { cState.transitioning: true }) return true;
+                var gm = GameManager.SilentInstance;
+                return gm != null && gm.IsInSceneTransition;
+            }
             catch { return false; }
         }
 

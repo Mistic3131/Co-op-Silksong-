@@ -56,6 +56,10 @@ namespace SilksongCoop.Core.State
         // still pending. Cleared by every normal exit from the spectator state.
         private bool _holdSpectatingCountdown;
 
+        // Set when a held death (downed/weekly watch) is being turned into a real death:
+        // the next PlayerDead hook must not suppress it back into spectator mode.
+        private bool _forceRealDeath;
+
         private readonly Dictionary<NetworkPeerId, PartnerState> _partners =
             new Dictionary<NetworkPeerId, PartnerState>();
 
@@ -277,6 +281,21 @@ namespace SilksongCoop.Core.State
 
                 lock (_lock)
                 {
+                    if (_forceRealDeath)
+                    {
+                        _forceRealDeath = false;
+                        return false;
+                    }
+
+                    // Already dead / downed / being revived: a repeated death hook must not
+                    // restart the spectator countdown or announce a second SoloDeathOccurred.
+                    if (_currentState == DeathState.Spectating ||
+                        _currentState == DeathState.RespawningAtPartner ||
+                        _currentState == DeathState.Downed)
+                    {
+                        return true;
+                    }
+
                     _localDeathPosition = (deathX, deathY);
                     _reviveTargetPeer = null;
                 }
@@ -501,6 +520,9 @@ namespace SilksongCoop.Core.State
         /// </summary>
         public void RemoveRemotePeer(NetworkPeerId peer)
         {
+            bool enterWipe = false;
+            float wipeX = 0f;
+            float wipeY = 0f;
             lock (_lock)
             {
                 _partners.Remove(peer);
@@ -514,8 +536,18 @@ namespace SilksongCoop.Core.State
                 else
                 {
                     _isPartnerAlive = AnyPartnerAliveLocked();
+                    if (!_isPartnerAlive &&
+                        (_currentState == DeathState.Spectating ||
+                         _currentState == DeathState.RespawningAtPartner ||
+                         _currentState == DeathState.Downed))
+                    {
+                        enterWipe = true;
+                        wipeX = _lastPartnerPosition.X;
+                        wipeY = _lastPartnerPosition.Y;
+                    }
                 }
             }
+            if (enterWipe) EnterTeamWipe(wipeX, wipeY);
         }
 
         /// <summary>Clears every per-peer entry (session teardown / new session).</summary>
@@ -546,6 +578,7 @@ namespace SilksongCoop.Core.State
                 _remainingSpectatorTime = 0f;
                 _reviveTargetPeer = null;
                 _holdSpectatingCountdown = false;
+                _forceRealDeath = false;
                 _pendingSoloBenchRespawn = false;
                 _adoptedEpochDuringRespawn = false;
                 _isPartnerAlive = true;
@@ -580,6 +613,42 @@ namespace SilksongCoop.Core.State
             x = 0f;
             y = 0f;
             return false;
+        }
+
+        /// <summary>
+        /// Nearest living, non-downed partner registered in the local scene. Used by the
+        /// spectator camera so it never chases a peer from another room or a stale clone.
+        /// </summary>
+        public bool TryGetSameSceneLivingPartnerPosition(out float x, out float y)
+        {
+            lock (_lock)
+            {
+                PartnerState? best = null;
+                float bestDistance = float.MaxValue;
+                foreach (var pair in _partners)
+                {
+                    if (!_sameScenePeers.Contains(pair.Key)) continue;
+                    var partner = pair.Value;
+                    if (!partner.Alive || partner.Downed) continue;
+                    float dx = partner.X - _localDeathPosition.X;
+                    float dy = partner.Y - _localDeathPosition.Y;
+                    float distanceSq = dx * dx + dy * dy;
+                    if (distanceSq < bestDistance)
+                    {
+                        bestDistance = distanceSq;
+                        best = partner;
+                    }
+                }
+                if (best != null)
+                {
+                    x = best.X;
+                    y = best.Y;
+                    return true;
+                }
+                x = 0f;
+                y = 0f;
+                return false;
+            }
         }
 
         /// <summary>Updates the cached position used as a revive target for one peer.</summary>
@@ -719,9 +788,9 @@ namespace SilksongCoop.Core.State
                         }
                         else
                         {
-                            // Partner died while waiting, fall back to team wipe
-                            CurrentState = DeathState.TeamWipe;
-                            OnTeamWipeTriggered?.Invoke();
+                            // No living partner is left to revive at: this is a team wipe.
+                            var (wipeX, wipeY) = LastPartnerPosition;
+                            EnterTeamWipe(wipeX, wipeY);
                         }
                     }
                 }
@@ -784,16 +853,14 @@ namespace SilksongCoop.Core.State
                 targetPeer = _reviveTargetPeer;
                 _currentState = DeathState.Alive;
                 _remainingSpectatorTime = 0f;
-                _lastPartnerPosition = (x, y);
                 _holdSpectatingCountdown = false;
+                _forceRealDeath = false;
 
                 if (targetPeer.HasValue &&
                     _partners.TryGetValue(targetPeer.Value, out var partner))
                 {
                     partner.Alive = true;
                     partner.Downed = false;
-                    partner.X = x;
-                    partner.Y = y;
                 }
 
                 _reviveTargetPeer = null;
@@ -1096,9 +1163,35 @@ namespace SilksongCoop.Core.State
             }
         }
 
+        /// <summary>
+        /// Ends a held death (downed in a cocoon, a boss-fight watch or a pending partner
+        /// revive) for good: the state goes back to Alive and the next PlayerDead hook is
+        /// let through as a real death (no spectator/revive interception). A TeamWipe state
+        /// is kept as is so its single death path still runs.
+        /// </summary>
+        public void PrepareForRealDeath()
+        {
+            lock (_lock)
+            {
+                bool wasHeld = _currentState == DeathState.Downed ||
+                               _currentState == DeathState.Spectating ||
+                               _currentState == DeathState.RespawningAtPartner;
+                if (wasHeld)
+                {
+                    _currentState = DeathState.Alive;
+                    _remainingSpectatorTime = 0f;
+                    _reviveTargetPeer = null;
+                    _pendingSoloBenchRespawn = false;
+                    _forceRealDeath = true;
+                }
+                _holdSpectatingCountdown = false;
+            }
+        }
+
         /// <summary>Marks a peer as bound in a cocoon (host accepted its Down).</summary>
         public void OnRemotePartnerDowned(NetworkPeerId peer, float x, float y, float windowSeconds)
         {
+            bool enterWipe = false;
             lock (_lock)
             {
                 if (_currentState == DeathState.TeamWipe) return;
@@ -1108,6 +1201,18 @@ namespace SilksongCoop.Core.State
                 partner.X = x;
                 partner.Y = y;
                 _isPartnerAlive = AnyPartnerAliveLocked();
+                if (!_isPartnerAlive &&
+                    (_currentState == DeathState.Spectating ||
+                     _currentState == DeathState.RespawningAtPartner ||
+                     _currentState == DeathState.Downed))
+                {
+                    enterWipe = true;
+                }
+            }
+            if (enterWipe)
+            {
+                var (wipeX, wipeY) = LastPartnerPosition;
+                EnterTeamWipe(wipeX, wipeY);
             }
         }
 

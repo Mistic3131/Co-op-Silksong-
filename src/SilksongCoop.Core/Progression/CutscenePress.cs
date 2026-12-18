@@ -21,7 +21,7 @@ namespace SilksongCoop.Core.Progression
         /// <summary>The listener fields that mark a press (not a release or a not-pressed).</summary>
         public static readonly IReadOnlyCollection<string> PressFields = new[] { "wasPressed", "isPressed" };
 
-        private const char Separator = '\n';
+        private const char Separator = '\u241F';
 
         /// <summary>A step as a cutscene state packet's state (sequence 0 marks it a press).</summary>
         public static string Encode(string from, string to) => from + Separator + to;

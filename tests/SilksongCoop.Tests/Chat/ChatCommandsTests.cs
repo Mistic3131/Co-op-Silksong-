@@ -1,4 +1,5 @@
 using SilksongCoop.Core.Chat;
+using SilksongCoop.Core.Localization;
 using Xunit;
 
 namespace SilksongCoop.Tests.Chat
@@ -222,6 +223,63 @@ namespace SilksongCoop.Tests.Chat
             Assert.Contains("/set rebind", ChatCommands.UsageHint);
             Assert.Contains("/set rebindtime", ChatCommands.UsageHint);
             Assert.Contains("/set rebinds", ChatCommands.UsageHint);
+        }
+
+        [Fact]
+        public void UsageHint_HasRussianTranslation()
+        {
+            string russian = Loc.Translate(CoopLanguage.Russian, ChatCommands.UsageHint);
+            Assert.NotEqual(ChatCommands.UsageHint, russian);
+        }
+
+        [Theory]
+        [InlineData("/set bosshp 050", ChatCommandKind.SetBossHp, 50)]
+        [InlineData("/set bosshp +0", ChatCommandKind.SetBossHp, 0)]
+        [InlineData("/set bosshp +500", ChatCommandKind.SetBossHp, 500)]
+        [InlineData("/set bosshp 00050", ChatCommandKind.SetBossHp, 50)]
+        [InlineData("/set bosshpfixed 0100", ChatCommandKind.SetBossHpFixed, 100)]
+        [InlineData("/set rebindtime 0060", ChatCommandKind.SetRebindTime, 60)]
+        [InlineData("/set rebinds 01", ChatCommandKind.SetRebindPerFight, 1)]
+        public void Parse_Integer_AcceptsLeadingZerosAndPlusSign(
+            string input, ChatCommandKind expectedKind, int expected)
+        {
+            var command = ChatCommands.Parse(input);
+            Assert.Equal(expectedKind, command.Kind);
+            Assert.Equal(expected, command.IntValue);
+            Assert.True(command.IsSetRule);
+        }
+
+        [Theory]
+        [InlineData("/set bosshp 2147483647")]
+        [InlineData("/set bosshp 2147483648")]
+        [InlineData("/set bosshp -2147483648")]
+        [InlineData("/set bosshp -2147483649")]
+        [InlineData("/set bosshp 99999999999999999999")]
+        [InlineData("/set bosshp +99999999999999999999")]
+        [InlineData("/set bosshpfixed 2147483647")]
+        [InlineData("/set bosshpfixed 4294967296")]
+        [InlineData("/set rebindtime 2147483648")]
+        [InlineData("/set rebinds 2147483647")]
+        [InlineData("/set rebinds 9999999999999")]
+        public void Parse_IntegerOverflowOrOutOfRange_IsInvalid(string input)
+        {
+            Assert.Equal(ChatCommandKind.InvalidArguments, ChatCommands.Parse(input).Kind);
+        }
+
+        [Theory]
+        [InlineData("/set bosshp 5e1")]
+        [InlineData("/set bosshp 0x10")]
+        [InlineData("/set bosshp ++1")]
+        [InlineData("/set bosshp --1")]
+        [InlineData("/set bosshp +")]
+        [InlineData("/set bosshp -")]
+        [InlineData("/set bosshp 50,0")]
+        [InlineData("/set bosshp 5 0")]
+        [InlineData("/set bosswait 01")]
+        [InlineData("/set rebind 10")]
+        public void Parse_MalformedIntegerOrBool_IsInvalid(string input)
+        {
+            Assert.Equal(ChatCommandKind.InvalidArguments, ChatCommands.Parse(input).Kind);
         }
 
         [Fact]

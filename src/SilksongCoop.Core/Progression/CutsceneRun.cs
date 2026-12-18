@@ -59,8 +59,16 @@ namespace SilksongCoop.Core.Progression
                 Started = true;
                 Leads = !followed;
             }
-
-            if (!(Started && _entered.Add(state) && !followed && Leads)) return false;
+            if (followed)
+            {
+                _entered.Add(state);
+                return false;
+            }
+            // A local transition of a run this game is not leading belongs to this game's own
+            // cutscene only: it must not be remembered as entered (Follows would refuse that
+            // state later) and must not be told to the room.
+            if (!Started || !Leads) return false;
+            if (!_entered.Add(state)) return false;
             Sent++;
             return true;
         }
@@ -88,6 +96,18 @@ namespace SilksongCoop.Core.Progression
         public void MarkFollowed(string state)
         {
             if (!string.IsNullOrEmpty(state)) _entered.Add(state);
+        }
+
+        /// <summary>
+        /// This run yields to the host's run (a state the host told arrives while this game
+        /// was leading its own copy of the cutscene): it becomes a follower and forgets the
+        /// states it entered on its own, so the host's next states are applied here.
+        /// </summary>
+        public void Yield()
+        {
+            Leads = false;
+            _entered.Clear();
+            _seen = 0;
         }
 
         /// <summary>The cutscene is over (release or cancel): a new talk is each game's own.</summary>

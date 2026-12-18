@@ -60,11 +60,10 @@ namespace SilksongCoop.Mod
                         // Issue #2.2: never inherit a wipe/spectator latch from the previous
                         // session. If the old session ended mid-wipe, this flag stayed set until
                         // the game was restarted and every later team wipe silently no-oped.
-                        ReviveCoordinator?.ResetTeamWipeLatch();
-                        // Clearing the flag without restoring the hero would leave it with
-                        // gravity/colliders/rendering disabled if a reconnect raced the bench
-                        // reload. ExitSpectatorMode performs the actual restore.
-                        if (Spectator.IsActive) ExitSpectatorMode();
+                        // OnSessionStarted also exits a leftover spectator view and drops any
+                        // stale death state, so a reconnect never leaves the hero invisible
+                        // without colliders/gravity/control.
+                        ReviveCoordinator?.OnSessionStarted(transport.IsHost);
                         InventoryCoordinator?.OnSessionStarted(transport.IsHost);
                         _inventorySyncManager?.OnSessionStarted(transport.IsHost);
                         EnemySync?.ResetSession();
@@ -105,7 +104,6 @@ namespace SilksongCoop.Mod
                         DeathCoordinator?.SynchronizeEpochForNewSession();
                         RebindCoordinator?.OnSessionStarted(transport.IsHost);
                     }
-                    Coordinators.SessionFlowCoordinator.Instance?.OnPeerConnected(peer);
                     CloneSpawner.SpawnRemotePlayer(peer, GetPlayerSlotForPeer(peer));
                     EnemySync?.ScheduleCosmeticCatchUp(1.0f);
                     DeathCoordinator?.RegisterRemotePeer(peer);
@@ -152,7 +150,6 @@ namespace SilksongCoop.Mod
                     _remoteScenes.Remove(peer);
                     HandshakeCoordinator?.ResetPeerState(peer);
                     SessionState.RemoveRemotePeer(peer);
-                    Coordinators.SessionFlowCoordinator.Instance?.OnPeerDisconnected(peer);
                     CloneSpawner?.DespawnRemotePlayer(peer);
                     VitalsSync?.RemoveRemotePeer(peer);
                     DeathCoordinator?.RemoveRemotePeer(peer);

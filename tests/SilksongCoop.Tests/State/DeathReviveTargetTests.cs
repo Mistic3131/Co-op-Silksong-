@@ -305,8 +305,10 @@ namespace SilksongCoop.Tests.State
             coordinator.ConfirmReviveAtPartner(11f, 11f);
 
             Assert.Null(coordinator.ReviveTargetPeer);
+            // The revive spawn point is our own position: it must not overwrite the partner's
+            // tracked coordinates (they drive the next camera/revive target selection).
             Assert.True(coordinator.TryGetRemotePeerPosition(target, out float targetX, out float targetY));
-            Assert.Equal((11f, 11f), (targetX, targetY));
+            Assert.Equal((10f, 10f), (targetX, targetY));
             Assert.True(coordinator.TryGetRemotePeerPosition(other, out float otherX, out float otherY));
             Assert.Equal((20f, 20f), (otherX, otherY));
         }

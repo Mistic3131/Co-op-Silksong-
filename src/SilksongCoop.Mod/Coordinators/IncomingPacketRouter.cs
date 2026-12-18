@@ -475,6 +475,9 @@ namespace SilksongCoop.Mod.Coordinators
                         _inventoryCoordinator.ProcessRemoteUnlock(peer, item);
                         break;
 
+                    case PacketType.SessionFlow:
+                        break;
+
                     default:
                         if (!ExtendedPacketRouting.TryHandle(peer, header, ref reader))
                         {

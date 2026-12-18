@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using SilksongCoop.Core.Chat;
 using SilksongCoop.Core.Localization;
 using SilksongCoop.Mod.Settings;
 using UnityEngine;
@@ -28,6 +29,11 @@ namespace SilksongCoop.Mod.UI
         private const float BottomOffset = 170f;
         private const float InputHeight = 32f;
         private const float InputHintHeight = 18f;
+
+        private const float CommandRowHeight = 20f;
+        private const float CommandPanelPadding = 6f;
+        private const float CommandPanelGap = 4f;
+        private const float CommandPanelNarrowWidth = 420f;
 
         private const string InputControlName = "SilksongCoopChatInput";
 
@@ -59,6 +65,8 @@ namespace SilksongCoop.Mod.UI
         private GUIStyle? _lineStyle;
         private GUIStyle? _hintStyle;
         private GUIStyle? _inputStyle;
+        private GUIStyle? _commandStyle;
+        private GUIStyle? _commandDescStyle;
 
         /// <summary>True while the chat input field is open.</summary>
         public bool IsInputOpen => _inputOpen;
@@ -250,7 +258,8 @@ namespace SilksongCoop.Mod.UI
         private void EnsureStyles()
         {
             var skin = SilksongSkin.GetSkin();
-            if (ReferenceEquals(_cachedSkin, skin) && _lineStyle != null && _hintStyle != null && _inputStyle != null)
+            if (ReferenceEquals(_cachedSkin, skin) && _lineStyle != null && _hintStyle != null &&
+                _inputStyle != null && _commandStyle != null && _commandDescStyle != null)
             {
                 return;
             }
@@ -287,6 +296,32 @@ namespace SilksongCoop.Mod.UI
                 fontSize = 14,
                 alignment = TextAnchor.MiddleLeft,
                 padding = new RectOffset(10, 10, 4, 4),
+            };
+
+            _commandStyle = new GUIStyle(skin.label)
+            {
+                fontSize = 13,
+                fontStyle = FontStyle.Normal,
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                richText = false,
+                clipping = TextClipping.Clip,
+                padding = new RectOffset(0, 4, 0, 0),
+                margin = new RectOffset(0, 0, 0, 0),
+                normal = { textColor = Color.white },
+            };
+
+            _commandDescStyle = new GUIStyle(skin.label)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Normal,
+                alignment = TextAnchor.MiddleLeft,
+                wordWrap = false,
+                richText = false,
+                clipping = TextClipping.Clip,
+                padding = new RectOffset(0, 0, 0, 0),
+                margin = new RectOffset(0, 0, 0, 0),
+                normal = { textColor = Color.white },
             };
         }
 
@@ -341,12 +376,24 @@ namespace SilksongCoop.Mod.UI
 
                         if (repaint)
                         {
-                            DrawHistory(hintY - 4f, width, now, open: true);
+                            float historyBottom = hintY - 4f;
+                            var commandHints = ChatCommandCatalog.Filter(_inputText);
+                            if (commandHints.Count > 0)
+                            {
+                                historyBottom = DrawCommandHints(historyBottom, width, commandHints) - CommandPanelGap;
+                            }
+
+                            DrawHistory(historyBottom, width, now, open: true);
 
                             string keyLabel = _keybinds?.GetKeyLabel(KeybindManager.ToggleChat, "T") ?? "T";
+                            string hintText = Loc.T("Chat [{0}] — Enter to send, Esc to close", keyLabel);
+                            if (!ChatCommands.IsCommand(_inputText))
+                            {
+                                hintText = hintText + "  ·  " + Loc.T("Type / for commands");
+                            }
                             GUI.color = SilksongSkin.TextMuted;
                             GUI.Label(new Rect(LeftMargin, hintY, width, InputHintHeight),
-                                Loc.T("Chat [{0}] — Enter to send, Esc to close", keyLabel), _hintStyle);
+                                hintText, _hintStyle);
                             GUI.color = Color.white;
                         }
 
@@ -381,6 +428,49 @@ namespace SilksongCoop.Mod.UI
                     SilksongCoopPlugin.LogWarn($"[CoopChat] Overlay OnGUI error: {ex.Message}");
                 }
             }
+        }
+
+        private float DrawCommandHints(float bottomY, float width, IReadOnlyList<ChatCommandInfo> commands)
+        {
+            if (commands.Count == 0 || _commandStyle == null || _commandDescStyle == null)
+                return bottomY;
+
+            float panelHeight = commands.Count * CommandRowHeight + CommandPanelPadding * 2f;
+            var panelRect = new Rect(LeftMargin, bottomY - panelHeight, width, panelHeight);
+
+            Color previousColor = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.72f);
+            GUI.DrawTexture(panelRect, SilksongSkin.WhitePixel);
+            GUI.color = previousColor;
+            SilksongSkin.DrawFrame(panelRect,
+                new Color(SilksongSkin.Gold.r, SilksongSkin.Gold.g, SilksongSkin.Gold.b, 0.75f));
+
+            bool showDescriptions = width >= CommandPanelNarrowWidth;
+            float innerWidth = Mathf.Max(0f, width - CommandPanelPadding * 2f);
+            float usageWidth = showDescriptions ? Mathf.Clamp(width * 0.36f, 140f, 200f) : innerWidth;
+            float descGap = 8f;
+            float descWidth = showDescriptions ? Mathf.Max(0f, innerWidth - usageWidth - descGap) : 0f;
+            float usageX = LeftMargin + CommandPanelPadding;
+            float descX = usageX + usageWidth + descGap;
+
+            float rowY = panelRect.y + CommandPanelPadding;
+            for (int i = 0; i < commands.Count; i++)
+            {
+                var info = commands[i];
+                GUI.color = SilksongSkin.GoldBright;
+                GUI.Label(new Rect(usageX, rowY, usageWidth, CommandRowHeight), info.Usage, _commandStyle);
+
+                if (showDescriptions && descWidth > 0f)
+                {
+                    GUI.color = SilksongSkin.TextMuted;
+                    GUI.Label(new Rect(descX, rowY, descWidth, CommandRowHeight), info.Description, _commandDescStyle);
+                }
+
+                rowY += CommandRowHeight;
+            }
+
+            GUI.color = Color.white;
+            return panelRect.y;
         }
 
         private void DrawHistory(float bottomY, float width, float now, bool open)

@@ -79,6 +79,11 @@ namespace SilksongCoop.Mod.Coordinators
             _reviveInvulnerabilityActive = false;
             _insidePlayerDeadHook = false;
             _spectatorCameraFollow = true;
+            if (_spectator.IsActive)
+            {
+                ExitSpectatorMode();
+            }
+            _deathCoordinator.AbandonForSessionEnd();
         }
 
         public void OnSessionEnded()
@@ -115,13 +120,23 @@ namespace SilksongCoop.Mod.Coordinators
                     RebindCoordinator.Instance?.BlocksSpectatorCameraFollow != true &&
                     remotePeers != null && remotePeers.Count > 0)
                 {
-                    // Follow the partner actually selected for the revive (nearest living peer in
-                    // this scene when several exist); fall back to the legacy last position.
-                    var (targetX, targetY) = _deathCoordinator.ReviveTargetPeer.HasValue
-                        ? _deathCoordinator.ReviveTargetPosition
-                        : _deathCoordinator.LastPartnerPosition;
+                    // Follow the partner actually selected for the revive; otherwise only a
+                    // living partner in this same room (never a peer from another scene or a
+                    // stale position of a hidden clone — the camera just holds where it is).
+                    float targetX;
+                    float targetY;
+                    bool hasTarget;
+                    if (_deathCoordinator.ReviveTargetPeer.HasValue)
+                    {
+                        (targetX, targetY) = _deathCoordinator.ReviveTargetPosition;
+                        hasTarget = true;
+                    }
+                    else
+                    {
+                        hasTarget = _deathCoordinator.TryGetSameSceneLivingPartnerPosition(out targetX, out targetY);
+                    }
                     var camTarget = GameManager.instance?.cameraCtrl?.camTarget;
-                    if (camTarget != null)
+                    if (hasTarget && camTarget != null)
                     {
                         var curPos = camTarget.transform.position;
                         camTarget.transform.position = new Vector3(targetX, targetY, curPos.z);
@@ -153,6 +168,22 @@ namespace SilksongCoop.Mod.Coordinators
 
                 hero.AffectedByGravity(false);
                 hero.RelinquishControl();
+                try
+                {
+                    var body = hero.Body;
+                    if (body != null)
+                    {
+                        body.linearVelocity = Vector2.zero;
+                        body.angularVelocity = 0f;
+                        body.bodyType = RigidbodyType2D.Kinematic;
+                    }
+                    HeroBox.Inactive = true;
+                    hero.SetDamageMode(GlobalEnums.DamageMode.NO_DAMAGE);
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed holding the hero body: {ex.Message}");
+                }
 
                 if (!_spectator.IsActive)
                 {
@@ -203,8 +234,53 @@ namespace SilksongCoop.Mod.Coordinators
                 var hero = HeroController.instance;
                 if (hero != null && hero.gameObject != null)
                 {
+                    try
+                    {
+                        var body = hero.Body;
+                        if (body != null)
+                        {
+                            body.linearVelocity = Vector2.zero;
+                            body.bodyType = RigidbodyType2D.Dynamic;
+                        }
+                        HeroBox.Inactive = false;
+                    }
+                    catch { }
+                    try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); } catch { }
+                    try { hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE); } catch { }
+                    try
+                    {
+                        if (hero.cState != null)
+                        {
+                            hero.cState.dead = false;
+                            hero.cState.hazardDeath = false;
+                            hero.cState.hazardRespawning = false;
+                            hero.cState.recoiling = false;
+                        }
+                        hero.hero_state = GlobalEnums.ActorStates.idle;
+                        hero.heroBox?.HeroBoxNormal();
+                    }
+                    catch { }
                     hero.AffectedByGravity(true);
+                    try
+                    {
+                        if (!hero.IsGravityApplied)
+                        {
+                            hero.RemoveLockStates(GlobalEnums.HeroLockStates.GravityLocked);
+                            hero.AffectedByGravity(true);
+                        }
+                    }
+                    catch { }
                     hero.RegainControl(allowInput: true);
+                    try
+                    {
+                        if (hero.controlReqlinquished)
+                        {
+                            hero.RemoveLockStates(GlobalEnums.HeroLockStates.ControlLocked);
+                            hero.RegainControl(allowInput: true);
+                        }
+                    }
+                    catch { }
+                    try { hero.StartAnimationControlToIdle(); } catch { }
                     RestoreSpectatorComponents();
                 }
 
@@ -340,17 +416,16 @@ namespace SilksongCoop.Mod.Coordinators
                 // not override the configured revive health percentage.
                 var reviveSpawn = new GameObject("CoopReviveSpawnPoint");
                 reviveSpawn.transform.position = new Vector3(spawnPos.x, spawnPos.y, 0f);
-                _coroutineRunner.StartCoroutine(RunReviveRespawn(hero, reviveSpawn));
-
-                GameManager.instance?.cameraCtrl?.PositionToHero(forceDirect: false);
-
                 float invulnerabilitySeconds = Math.Clamp(
                     _reviveInvulnerabilityConfig?.Value ?? SafeGroundSolver.InvulnerabilityDuration,
                     0f, 10f);
-                _coroutineRunner.StartCoroutine(ReviveInvulnerabilityRoutine(hero, invulnerabilitySeconds));
+                // Only confirm the revive (PartnerReviveTrigger + ReturnToActive + invulnerability)
+                // once the game's own Respawn has actually finished: announcing it before that
+                // showed the clone to the partner too early and could leave a stuck hero when the
+                // respawn failed.
+                _coroutineRunner.StartCoroutine(RunReviveRespawn(hero, reviveSpawn, spawnPos, invulnerabilitySeconds));
 
-                _deathCoordinator.ConfirmReviveAtPartner(spawnPos.x, spawnPos.y);
-                session?.ReturnToActive();
+                GameManager.instance?.cameraCtrl?.PositionToHero(forceDirect: false);
                 return true;
             }
             catch (Exception ex)
@@ -360,22 +435,32 @@ namespace SilksongCoop.Mod.Coordinators
             }
         }
 
-        private IEnumerator RunReviveRespawn(HeroController hero, GameObject spawnMarker)
+        private IEnumerator RunReviveRespawn(HeroController hero, GameObject spawnMarker, Vector2 spawnPos, float invulnerabilitySeconds)
         {
+            bool respawned = false;
             try
             {
                 if (hero != null && hero.gameObject != null)
                 {
-                    yield return hero.StartCoroutine(hero.Respawn(spawnMarker.transform));
-                }
-                else
-                {
-                    yield break;
+                    var routine = hero.Respawn(spawnMarker.transform);
+                    if (routine != null)
+                    {
+                        yield return hero.StartCoroutine(routine);
+                        respawned = true;
+                    }
                 }
             }
             finally
             {
                 if (spawnMarker != null) UnityEngine.Object.Destroy(spawnMarker);
+            }
+
+            if (!respawned)
+            {
+                CompletePartnerReviveFallback(
+                    Loc.T("Partner revive failed — reviving at the last bench."),
+                    "hero unavailable while Respawn was running");
+                yield break;
             }
 
             // Respawn() only resets what it knows about; a death hit can leave a lock state
@@ -385,6 +470,26 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); } catch { }
                 try { if (hero.cState != null) hero.cState.hazardRespawning = false; } catch { }
+                try
+                {
+                    if (!hero.IsGravityApplied)
+                    {
+                        hero.RemoveLockStates(GlobalEnums.HeroLockStates.GravityLocked);
+                        hero.AffectedByGravity(true);
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (hero.controlReqlinquished)
+                    {
+                        hero.RemoveLockStates(GlobalEnums.HeroLockStates.ControlLocked);
+                        hero.RegainControl(allowInput: true);
+                    }
+                }
+                catch { }
+                try { hero.StartAnimationControlToIdle(); } catch { }
+                try { hero.heroBox?.HeroBoxNormal(); } catch { }
             }
 
             // A death fade (or an aborted scene transition) can leave the screen fader
@@ -393,6 +498,22 @@ namespace SilksongCoop.Mod.Coordinators
             if (gm != null)
             {
                 gm.FadeSceneIn();
+            }
+
+            _deathCoordinator.ConfirmReviveAtPartner(spawnPos.x, spawnPos.y);
+            _sessionService.SessionState?.ReturnToActive();
+
+            try
+            {
+                var pd = PlayerData.instance;
+                if (pd != null)
+                    SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(pd.health, pd.health);
+            }
+            catch { }
+
+            if (hero != null && hero.gameObject != null)
+            {
+                _coroutineRunner.StartCoroutine(ReviveInvulnerabilityRoutine(hero, invulnerabilitySeconds));
             }
         }
 

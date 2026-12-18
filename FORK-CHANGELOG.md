@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.19 (local build) | coopfix37 | 19.12 | fixes after the 4.1.18-beta two-player game: SessionFlow/Waiting Room removed (`0x64` ignored, every player loads its own save); chat command hints on "/" + command fixes (host `/set` works before a guest connects, rules reset per session, boss HP rolls back to 100%, host `rebindtime` owns the cocoon window); shared Act 1 cutscenes fixed (press steps pass validation, pending state/press queues, host priority by yielding, release/cancel applied even when also a skip state, FSM set on PlayMaker's execution stack, watchers rebuild on a packet); Spectate fixed (single `SpectatorState`, idempotent death hook, team-wipe rollback, one death path, revive confirmed after Respawn, fuller hero restore, same-room camera target, partner coordinates kept); late-join teleport to the host (waits for the opening, lands on safe ground); Act 1 story flags synced at handshake; host's already-open persistent objects announced on room seed |
 | 4.1.18-beta (prerelease) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
 | 4.1.17 (published) | coopfix35 | 18.12 | ability sync hook fix (`TeamCherry.SharedUtils.VariableExtensions.SetVariable` is the setter the FSM actually calls — `hasBrolly` from the guest now reaches the host) + ability polling; boss wait near the arena (`NearBoss` radius 22 for the 7 Room bosses); wave arenas (guest starts via host sync, no double `StartBattle`, wave follow, wave mobs are not treated as bosses); levers: scripted `SetActivatedInert`/`JoinedLevers` states + persistent lever replay; paid bell benches synced via `PersistentState`; bug-hunt fixes (shop tool loadout, spectator state after leaving save, wallet cocoon replica, `GateClosed` repeatable, Rebind scene hash/scene filter/restore, revive locks, cutscene pending state, bench checkpoint relay) |
 | 4.1.16 (published) | coopfix34 | 18.12 | fixes after the 4.1.15 live test: Rebind cocoon — host Down carries cocoon X/Y + window (guest sees the host's cocoon), freed hero restored with ≥1 mask + 1.5 s grace, stale Down right after Freed ignored, all hero lock states cleared; lever sync built on the game's own `Lever.Hit`/`Execute` (doesNotActivate/trapdoor levers broadcast, one-shot pulses transient, `Lever_tk2d`/`BridgeLever`); guest keeps its own save slot and saves once after the session ends (guest save guard removed) |
@@ -41,6 +42,54 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.19 / coopfix37 (19.12.2026, local build)
+
+Local build after a two-player game on 4.1.17 / 4.1.18-beta. Build 0 warnings / 0 errors,
+xUnit 2549/2549, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Protocol v15 (no new
+packets; SessionFlow 0x64 is ignored on receive).
+
+- **"Start by host command" (Waiting Room / SessionFlow 0x64) removed**: SessionFlowCoordinator,
+  SessionFlowRuntime, WaitingRoomOverlay, Core SessionFlowState and the SessionFlow packet
+  handler are gone; incoming 0x64 packets are ignored, the menu/status sections and localization
+  strings were removed. Every player now loads its own save and starts on its own; nothing waits
+  for a host start command.
+- **Chat**: typing / shows the list of all commands above the input (filtered as you type, from
+  ChatCommandCatalog; ru descriptions); host /set rules now work while hosting before the
+  first guest connects, rules reset when a new session/role starts, a guest's displayed name comes
+  from the peer name; usage/error messages localized. Command fixes: lowering /set bosshp /
+  /set bosshpfixed 100 rescales the boss already in the room back to its original HP (and a rule
+  change rescales the held/active boss); the host's /set rebindtime owns the cocoon window for a
+  guest's down (stale WindowSeconds replaced).
+- **Shared Act 1 cutscenes**: press steps (bind/parry/Needolin) were rejected by packet
+  validation (Seq 0 + \n separator) — the separator is now a symbol and press packets validate;
+  partner states/presses that cannot be applied at once (hero in a transition, FSM not bound yet,
+  watcher list stale after a room change) are queued and retried instead of dropped; the host's
+  run wins over a guest's own copy (a leading guest yields and follows); a release/cancel state is
+  applied even when it is also listed as a skip state (run no longer stuck, hero released); an FSM
+  is moved on PlayMaker's execution stack (PushFsm/SetState/UpdateStateChanges/PopFsm) like the
+  FSM's own update; press listener fields are matched case-insensitively; reactivation of a
+  followed state is no longer refused after the follower's own transition.
+- **Spectate after death**: one SpectatorState (the plugin's unused copy forwarded stale
+  IsActive=false checks); the death hook is idempotent while already spectating / respawning /
+  downed; a boss-fight watch refused at entry rolls the death back to a normal one; a team wipe
+  starts through EnterTeamWipe (packet + state) instead of a bare state change; one death path
+  for a team wipe (no double PlayerDead); partner revive confirms PartnerReviveTrigger /
+  ReturnToActive / invulnerability only after Respawn finished (fallback to the bench when it
+  cannot run); leaving spectator restores body, hit box, damage mode, locks, gravity and control;
+  the spectator camera only follows a living partner in the same room (ReviveTargetPeer first);
+  ConfirmReviveAtPartner no longer overwrites the partner's coordinates; OnSessionStarted exits
+  a leftover spectator view and drops stale death state.
+- **Late-join teleport to the host**: a guest that connects mid-run is moved once to safe ground
+  next to the host when both are in the same room. It waits while the game is in the opening
+  (Opening_Sequence*), a cutscene, a transition, the guest is dead/downed/watching/spectating,
+  or the host is in another room or not ready; a timeout gives up silently; the guest sees a chat
+  note.
+- **Story state with the host**: the handshake allow-list now also carries 60+ Act 1 story flags
+  (tutorial entry, Greymoor crash, bell shrines, memories, arena battles, bay town flags, act 2
+  start), so a late-joining guest gets the host's story state.
+- **Already-open persistent objects**: when the host first seeds a room's persistent bools, every
+  "on" value is announced and recorded for replay (doors, levers, chests, caches opened earlier),
+  so a guest entering the room sees the same opened world; a guest never pushes its seed values.
 ## 4.1.18-beta / coopfix36 (18.12.2026, beta prerelease)
 
 Arrival rules for persistent world values ported from

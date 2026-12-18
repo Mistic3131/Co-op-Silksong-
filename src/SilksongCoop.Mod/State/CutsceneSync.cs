@@ -220,6 +220,15 @@ namespace SilksongCoop.Mod.State
                 NetworkChannels.World, CutsceneRidePacket.MaxEncodedBytes, plugin.MenuUI?.Diagnostics, context);
         }
 
+        /// <summary>True when the packet came from this guest's host (the host's run leads).</summary>
+        private static bool FromHost(NetworkPeerId peer)
+        {
+            var session = SilksongCoopPlugin.Instance?.SessionState;
+            if (session == null || session.IsHost) return false;
+            var host = session.RemotePeerId;
+            return host.HasValue && host.Value == peer;
+        }
+
         private static bool HandlePacket(NetworkPeerId peer, PacketHeader header, ref PacketReader reader)
         {
             CutsceneRidePacket packet;
@@ -256,15 +265,15 @@ namespace SilksongCoop.Mod.State
                 if (packet.Seq == 0)
                 {
                     // another player's press (a bind, a parry, the Needolin): take the same step
-                    if (CutscenePress.Decode(packet.State) is { } step &&
-                        CutsceneFollower.Find(entry) is { } pressedFsm)
+                    if (CutscenePress.Decode(packet.State) is { } step)
                     {
-                        CutsceneFollower.Press(pressedFsm, step);
+                        var pressedFsm = CutsceneFollower.BoundFsm(entry.Name) ?? CutsceneFollower.Find(entry);
+                        CutsceneFollower.Press(entry, pressedFsm, step);
                     }
                     return true;
                 }
 
-                CutsceneFollower.Follow(entry, packet.Seq, packet.State);
+                CutsceneFollower.Follow(entry, packet.Seq, packet.State, FromHost(peer));
                 return true;
             }
             catch (Exception ex)
