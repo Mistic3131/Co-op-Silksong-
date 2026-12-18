@@ -5,17 +5,19 @@ This repository is a fork of [Nirok85/silksong-coop-mod](https://github.com/Niro
 
 Own work began on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol
 v15, `docs/protocol-v15.md`). The first fork build is `4.0.4-beta-coopfix`; the series
-continues through `coopfix30`, which is released as **4.1.12**. Upstream history up to
+continues through `coopfix31`, which is released as **4.1.13**. Upstream history up to
 4.0.4-beta is in [CHANGELOG.md](CHANGELOG.md) and was not rewritten.
 
-> Status of 4.1.12: builds cleanly (0 warnings / 0 errors) and passes the local test and
-> check suite (xUnit 2090/2090, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 49).
-> A live two-player game session has **not** been run for this build yet.
+> Status of 4.1.13: builds cleanly (0 warnings / 0 errors) and passes the local test and
+> check suite (xUnit 2140/2140, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 49).
+> A live two-player game session has **not** been run for this build yet. It is published
+> as the first public release of the fork (`v4.1.13`).
 
 ## Versions at a glance
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.13 | coopfix31 | 18.12 | map partner marker fix, fast travel + benches/pins/Bay locations sync (0x60), Bone Bottom churchkeeper intro skip, Moss Mother gate fix, drop "x2 loot" fix, no disconnect when loading a save from the menu |
 | 4.1.12 | coopfix30 | 18.12 | code-review fixes, F8 partner call, save-backup button, auto diagnostics bundle on session end |
 | 4.1.11 | coopfix29 | 18.12 | "Ally dash trail" wording, boss defeat interior sync (0x5E), toasts moved bottom-right, 9-slice corners fixed |
 | 4.1.10 | coopfix28 | 18.12 | partner icons on the map, vines/suspended platforms, quest progress (0x5C), map progress (0x5D), levers, violet UI pass |
@@ -32,6 +34,36 @@ continues through `coopfix30`, which is released as **4.1.12**. Upstream history
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.13 / coopfix31 (18.12.2026)
+
+- **Partner marker on the map**: the wide-map clone is validated/recreated every frame and
+  shown only while the wide map is on screen; tint and visibility are applied to
+  `SpriteRenderer`, `tk2dSprite` and `NestedFadeGroup` icons, slot colours follow the real
+  slot (P1/P2/P3); the wide position is checked for Infinity and a real `compassNode`;
+  diagnostics `w0[...]` / `wideWhy`.
+- **World unlock sync (`WorldUnlockSync`, 0x60)**: fast-travel station/tube flags, map
+  pins/markers, encountered benches/cocoons and Bay sub-travel discovered locations are
+  shared; chunked ≤1500 bytes, validated, applied monotonically under `RemoteApplyScope`
+  with an immediate map refresh.
+- **Bone Bottom churchkeeper intro skip**: `churchKeeperIntro`, `completedTutorial`,
+  `ChurchKeeperLeftBasement` are synchronised via the dialogue-flag allow-list; when the
+  flag arrives while the guest is already in Bonetown, the intro is re-armed (native `Init`)
+  and an active `Weakness Scene` is driven through the native `Audio Fade → Get Up → Resume`
+  chain.
+- **First mini-boss door (Moss Mother, `Tut_03`)**: when `defeatedMossMother` arrives after
+  the scene loaded, `DeactivateIfPlayerdataTrue` is re-checked and the arena with gates is
+  deactivated; arenas with `setPDBoolOnEnd` complete through `BattleCompleted`;
+  `BattleScene.StartBattle` is skipped for an already defeated boss.
+- **Enemy drop "x2 loot"**: drops carry a deterministic key derived from the death entry
+  (enemy key + entry index + kind + captured spawn position), so a partner pickup claim
+  matches the exact replica; pending claims handle `CurrencySync` arriving before
+  `EnemyDropSync`; simultaneous kills let the host roll win; collectable pickup is guarded
+  against double grant.
+- **Session survives loading a save from the menu**: the save scope is only observed in
+  gameplay scenes (`IsCoopGameplayScene`) — the menu flow passes through `Quit_To_Menu` /
+  `Opening_Sequence`, which used to seed the tracker with the stale `PlayerData` and
+  disconnect a guest that joined from the menu.
 
 ## 4.1.12 / coopfix30 (18.12.2026)
 
@@ -173,6 +205,7 @@ keep the session.
 | `0x5D` | `MapProgress` | coopfix28 |
 | `0x5E` | `BossProgress` | coopfix29 |
 | `0x5F` | `CoopSignal` | coopfix30 |
+| `0x60` | `WorldUnlockSync` | coopfix31 |
 
 ## License and credits
 

@@ -98,7 +98,7 @@ namespace SilksongCoop.Mod.Hooks
             new(OptionalHooks, "Lever", "Hit", "IHitResponder+HitResponse(HitInstance)", true,
                 "WorldSyncHooks.PrefixLeverHit", "WorldSyncHooks.PostfixLeverHit"),
             new(OptionalHooks, "CollectableItemPickup", "DoPickupAction", "bool(bool)", true,
-                "WorldSyncHooks.PostfixCollectablePickup"),
+                "WorldSyncHooks.PostfixCollectablePickup", "WorldSyncHooks.PrefixCollectablePickup"),
             new(OptionalHooks, "PersistentPressurePlate", "Activate", "void()", true,
                 "WorldSyncHooks.PostfixPersistentPressurePlateActivate"),
             new(OptionalHooks, "Gate", "ForceClose", "void()", true,

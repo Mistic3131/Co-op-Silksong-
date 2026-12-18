@@ -89,6 +89,7 @@ namespace SilksongCoop.Core.Protocol
             PacketType.MapProgress => true,
             PacketType.BossProgress => true,
             PacketType.CoopSignal => true,
+            PacketType.WorldUnlockSync => true,
             _ => false
         };
 

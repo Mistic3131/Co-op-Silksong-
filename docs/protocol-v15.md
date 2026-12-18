@@ -10,15 +10,16 @@ Configuration uses `[SaveSharing]`. This new section defaults every category to 
 
 ## Additive packets (wire revision stays v15)
 
-Mod 4.1.10–4.1.12 adds three packets without bumping the wire revision. They are additive: an older v15 peer rejects an unknown packet type at the framing layer and keeps the session; a newer peer simply never receives them from an older partner.
+Mod 4.1.10–4.1.13 adds four packets without bumping the wire revision. They are additive: an older v15 peer rejects an unknown packet type at the framing layer and keeps the session; a newer peer simply never receives them from an older partner.
 
 | Type | Packet | Direction | Sharing gate | Content |
 |------|--------|-----------|--------------|---------|
 | `0x5C` | `QuestProgress` | both | `SaveSharing.QuestFlags` | Quest-line progress from `PlayerData.QuestCompletionData` / `QuestRumourData`: up to 24 unique named entries per packet (kind, name ≤ 96 UTF-8 bytes, flag bits Seen/Accepted/Completed/EverCompleted, `CompletedCount` 0..100000). Merged monotonically. |
 | `0x5D` | `MapProgress` | both | `SaveSharing.Inventory` | `mapAllRooms` flag and `scenesMapped` room names: up to 64 unique scene names per packet (≤ 64 chars and ≤ 64 UTF-8 bytes). Applied as a set union. |
 | `0x5E` | `BossProgress` | both | `SaveSharing.Inventory` | `silkRegenMax` ("silk hearts", merged as max) and up to 48 defeated-boss `PlayerData` bool names per packet, restricted to the `SharedBossDefeatPolicy` allowlist (name ≤ 64 chars and ≤ 96 UTF-8 bytes). Flags are only ever set to `true`. |
+| `0x60` | `WorldUnlockSync` | both | `SaveSharing.Inventory` | Kind byte + 64-bit flag mask (`WorldUnlockPolicy` allow-list: fast-travel station/tube flags, map pins/markers, shopkeeper discovery flags) or up to 48 scene names per packet (≤ 64 chars and ≤ 64 UTF-8 bytes; ≤ 1500 encoded bytes) for encountered benches, cocoons, or Bay sub-travel discovered locations with per-entry HasAppeared/IsSeen bits. Applied monotonically (flags are only ever set to `true`, sets only grow). |
 
-All three are sent on the Currency or World channel as `ReliableOrdered`, are size-bounded to one UDP datagram (1500 encoded bytes), and are validated on receive (`PacketValidator.ValidateQuestProgress`, `ValidateMapProgress`, `ValidateBossProgress`). A disabled sharing category neither sends nor applies the packets.
+All are sent on the Currency or World channel as `ReliableOrdered`, are size-bounded to one UDP datagram (1500 encoded bytes), and are validated on receive (`PacketValidator.ValidateQuestProgress`, `ValidateMapProgress`, `ValidateBossProgress`, `ValidateWorldUnlock`). A disabled sharing category neither sends nor applies the packets.
 
 ## Update and rollback
 

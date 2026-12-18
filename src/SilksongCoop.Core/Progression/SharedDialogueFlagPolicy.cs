@@ -71,7 +71,16 @@ namespace SilksongCoop.Core.Progression
             "MetSeamstress",
             "MetCaravanSpider",
             "MetCaravanSpiderCoral",
-            "MetBayMansionAttendant"
+            "MetBayMansionAttendant",
+            // Bone Bottom first story sequence: Hornet collapses in the street (Weakness Scene,
+            // PD Bool = churchKeeperIntro) and the Churchkeeper (Caretaker) carries her inside.
+            // The same "Set End" FSM state that sets churchKeeperIntro also sets
+            // completedTutorial; ChurchKeeperLeftBasement is the post-basement continuation
+            // checked by the same Bonetown intro controller. Ordered so the snapshot delivers
+            // the accompanying flags before the gate flag that wakes the skip hook.
+            "ChurchKeeperLeftBasement",
+            "completedTutorial",
+            "churchKeeperIntro"
         };
 
         private static readonly HashSet<string> MetSet =

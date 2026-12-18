@@ -83,6 +83,7 @@ namespace SilksongCoop.Mod.State
         {
             try
             {
+                BossArenaDoorSync.Tick();
                 if (_plugin?.SessionState?.IsHost != true) return;
 
                 float now = Time.unscaledTime;

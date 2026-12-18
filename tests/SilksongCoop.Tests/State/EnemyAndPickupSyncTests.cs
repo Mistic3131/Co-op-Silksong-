@@ -425,6 +425,39 @@ namespace SilksongCoop.Tests
         }
 
         [Fact]
+        public void Currency_SimultaneousEnemyDropPickups_WithSameStableKey_AreCreditedOnce()
+        {
+            // Enemy-drop replicas on both peers carry one deterministic key (bit 62 set),
+            // even though the two local physics copies sit at different coordinates.
+            const ulong stableDropKey = (1UL << 62) | 0x12345UL;
+            var host = new VitalsSyncService();
+            host.InitializeState(5, 5, 9, 1, 0, initialRosaries: 100, initialShards: 0);
+            var guest = new VitalsSyncService();
+            guest.InitializeState(5, 5, 9, 1, 0, initialRosaries: 100, initialShards: 0);
+
+            CurrencySyncPacket? hostPacket = null;
+            CurrencySyncPacket? guestPacket = null;
+            host.OnOutgoingCurrencyBroadcast += p => hostPacket = p;
+            guest.OnOutgoingCurrencyBroadcast += p => guestPacket = p;
+
+            host.OnLocalCurrencyChanged(
+                CurrencyType.Rosaries, 7, 0, Guid.NewGuid(), stableDropKey, 1.0f, 2.0f);
+            guest.OnLocalCurrencyChanged(
+                CurrencyType.Rosaries, 7, 0, Guid.NewGuid(), stableDropKey, 1.4f, 2.1f);
+
+            Assert.Equal(107, host.SharedRosaries);
+            Assert.Equal(107, guest.SharedRosaries);
+            Assert.NotNull(hostPacket);
+            Assert.NotNull(guestPacket);
+
+            host.HandleCurrencyPacket(new NetworkPeerId(2), guestPacket!.Value);
+            guest.HandleCurrencyPacket(new NetworkPeerId(1), hostPacket!.Value);
+
+            Assert.Equal(107, host.SharedRosaries);
+            Assert.Equal(107, guest.SharedRosaries);
+        }
+
+        [Fact]
         public void Currency_LocalPickupAfterRemoteClaim_IsReverted()
         {
             var service = new VitalsSyncService();

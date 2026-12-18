@@ -36,6 +36,8 @@ namespace SilksongCoop.Mod.Hooks
         {
             if (_installed) return;
             _installed = true;
+            try { BossDoorHooks.Install(); }
+            catch { }
             try
             {
                 _harmony = new Harmony("silksongcoop.bossfsm");
@@ -68,6 +70,8 @@ namespace SilksongCoop.Mod.Hooks
             {
                 // ignore teardown errors
             }
+            try { BossDoorHooks.Uninstall(); }
+            catch { }
             _harmony = null;
             _installed = false;
             _failureLogged = false;

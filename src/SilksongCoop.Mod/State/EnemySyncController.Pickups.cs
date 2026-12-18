@@ -58,16 +58,33 @@ namespace SilksongCoop.Mod.State
 
         internal ulong GetLocalPickupClaimKey(CurrencyObjectBase pickup)
         {
-            ulong key = WorldObjectKey.ComputePickup(pickup);
-            if (key == 0 || (key & VitalsSyncService.PersistentPickupBit) != 0) return key;
-
+            if (pickup == null) return 0;
             var currency = pickup is ShellShard
                 ? Core.Protocol.Packets.CurrencyType.ShellShards
                 : Core.Protocol.Packets.CurrencyType.Rosaries;
+
+            // Enemy drops carry the deterministic key computed from their death entry. Both
+            // peers use the same key, so the peer's claim matches this exact pickup even
+            // though the two local physics copies sit at different positions.
+            if (DropKeyMarker.TryGetKey(pickup.gameObject, out ulong boundKey) && boundKey != 0)
+            {
+                BindDynamicPickup(currency, boundKey, pickup);
+                return boundKey;
+            }
+
+            ulong key = WorldObjectKey.ComputePickup(pickup);
+            if (key == 0 || (key & VitalsSyncService.PersistentPickupBit) != 0) return key;
+
             // Two simultaneous drops sharing a position key are independent wallet
             // operations. A key of zero uses the existing transaction id instead.
             if (FindPickup(ScanPickups(), currency, key) != pickup) return 0;
             return BindDynamicPickup(currency, key, pickup) ? key : 0;
+        }
+
+        private static ulong GetPickupMatchKey(CurrencyObjectBase pickup)
+        {
+            if (DropKeyMarker.TryGetKey(pickup.gameObject, out ulong boundKey)) return boundKey;
+            return WorldObjectKey.ComputePickup(pickup);
         }
 
         private const float PickupClaimProximityRadius = 5f;
@@ -82,6 +99,7 @@ namespace SilksongCoop.Mod.State
             CurrencyObjectBase[] pickups;
             bool scannedNow;
             bool persistent = (key & VitalsSyncService.PersistentPickupBit) != 0;
+            bool stableDrop = !persistent && (key & DropKeyMarker.DropPickupBit) != 0;
             if (persistent)
                 pickups = GetCachedPickups(out scannedNow);
             else
@@ -96,7 +114,20 @@ namespace SilksongCoop.Mod.State
 
             if (target != null)
             {
-                if (persistent || BindDynamicPickup(currency, key, target))
+                if (stableDrop)
+                {
+                    // Exact match through the deterministic enemy-drop key; the local
+                    // physics copy may have drifted anywhere since the death.
+                    BindDynamicPickup(currency, key, target);
+                    target.Disable(0f);
+                    ClearPendingDropClaim(key);
+                    _plugin?.VitalsSync?.MarkPickupObserved(currency, key);
+                    SyncDiagnostics.PickupClaimsExact++;
+                    SyncDiagnostics.Note("[DropSync] exact drop claim removed " +
+                        (currency == Core.Protocol.Packets.CurrencyType.ShellShards ? "ShellShard" : "GeoControl") +
+                        " (exact=" + SyncDiagnostics.PickupClaimsExact + ")");
+                }
+                else if (persistent || BindDynamicPickup(currency, key, target))
                 {
                     target.Disable(0f);
                     _plugin?.VitalsSync?.MarkPickupObserved(currency, key);
@@ -105,15 +136,24 @@ namespace SilksongCoop.Mod.State
                 return;
             }
 
-            // Dynamic drops (enemy deaths) carry no persistent id: the claim key is hashed
-            // from the drop's position at the moment of collection. Both clients simulate
-            // the death and its random fling locally, so the two copies sit at different
-            // positions and their position keys never match. Remove the nearest active
-            // dynamic drop of the same currency around the reported pickup position instead.
-            // Placed/persistent pickups have a stable id key: when that exact key did not
-            // match there is nothing to fall back to (a dynamic drop nearby must not be eaten).
             SyncDiagnostics.PickupClaimsMissed++;
+            if (stableDrop)
+            {
+                // The partner collected an enemy drop before its replica exists here
+                // (EnemyDropSync and CurrencySync travel on different channels). Remember
+                // the claim so the incoming drop packet skips spawning that replica.
+                RememberPendingDropClaim(key);
+                SyncDiagnostics.Note("[DropSync] pending drop claim; replica not spawned yet");
+                SilksongCoopPlugin.LogInfo($"[DropSync] Pending claim {key:X16}: replica not spawned yet, will skip it");
+                return;
+            }
             if (persistent) return;
+
+            // Legacy position-derived dynamic drops (not bound to an enemy death entry):
+            // the two local copies sit at different positions so their position keys never
+            // match. Remove the nearest active dynamic drop of the same currency around the
+            // reported pickup position instead. Placed/persistent pickups have a stable id
+            // key: when that exact key did not match there is nothing to fall back to.
             if (float.IsNaN(x) || float.IsNaN(y) || float.IsInfinity(x) || float.IsInfinity(y)) return;
             var nearby = FindNearestDynamicPickup(ScanPickups(), currency, x, y, PickupClaimProximityRadius);
             if (nearby != null && BindDynamicPickup(currency, key, nearby))
@@ -159,7 +199,7 @@ namespace SilksongCoop.Mod.State
             return WorldObjectMatch.FindUnique(pickups, pickup =>
                 pickup != null && pickup.gameObject.activeInHierarchy &&
                 pickup.gameObject.scene.handle == sceneHandle &&
-                (pickup is ShellShard) == wantShards && WorldObjectKey.ComputePickup(pickup) == key);
+                (pickup is ShellShard) == wantShards && GetPickupMatchKey(pickup) == key);
         }
 
         /// <summary>
@@ -182,7 +222,7 @@ namespace SilksongCoop.Mod.State
                 if (pickup == null || !pickup.gameObject.activeInHierarchy) continue;
                 if (pickup.gameObject.scene.handle != sceneHandle) continue;
                 if (wantShards ? pickup is not ShellShard : pickup is not GeoControl) continue;
-                if ((WorldObjectKey.ComputePickup(pickup) & VitalsSyncService.PersistentPickupBit) != 0) continue;
+                if ((GetPickupMatchKey(pickup) & VitalsSyncService.PersistentPickupBit) != 0) continue;
                 Vector3 pos = pickup.transform.position;
                 float dx = pos.x - x;
                 float dy = pos.y - y;

@@ -762,6 +762,53 @@ namespace SilksongCoop.Core.Protocol
         }
 
         /// <summary>
+        /// Validates a world-unlock packet: a defined kind, only allow-listed flag bits from
+        /// <see cref="WorldUnlockPolicy"/>, zero mask for scene chunks, bounded unique scene
+        /// names and, for discovered locations, known location flag bits.
+        /// </summary>
+        public static bool ValidateWorldUnlock(WorldUnlockPacket packet)
+        {
+            bool isFlags = packet.Kind == (byte)WorldUnlockKind.Flags;
+            bool isBench = packet.Kind == (byte)WorldUnlockKind.BenchScenes;
+            bool isCocoon = packet.Kind == (byte)WorldUnlockKind.CocoonScenes;
+            bool isLocations = packet.Kind == (byte)WorldUnlockKind.DiscoveredLocations;
+            if (!isFlags && !isBench && !isCocoon && !isLocations) return false;
+
+            if ((packet.UnlockBits & ~WorldUnlockPolicy.AllBitsMask) != 0) return false;
+
+            if (isFlags)
+                return packet.Count == 0;
+
+            if (packet.UnlockBits != 0) return false;
+            if (packet.Count < 0 || packet.Count > WorldUnlockPacket.MaxEntries) return false;
+            if (packet.Scenes == null || packet.Scenes.Length < packet.Count) return false;
+            if (isLocations && packet.Count > 0 &&
+                (packet.LocationFlags == null || packet.LocationFlags.Length < packet.Count))
+                return false;
+
+            var seen = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < packet.Count; i++)
+            {
+                string? scene = packet.Scenes[i];
+                if (string.IsNullOrWhiteSpace(scene) ||
+                    scene!.Length > WorldUnlockPacket.MaxSceneNameLength ||
+                    System.Text.Encoding.UTF8.GetByteCount(scene) > WorldUnlockPacket.MaxSceneNameBytes ||
+                    ContainsControlChar(scene) ||
+                    !seen.Add(scene))
+                    return false;
+
+                if (isLocations)
+                {
+                    byte flags = packet.LocationFlags![i];
+                    if ((flags & ~WorldUnlockPacket.LocationAllFlags) != 0 || flags == 0)
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Validates a partner signal: the signal byte must be one of the defined
         /// <see cref="CoopSignalType"/> values. The packet carries no user data.
         /// </summary>

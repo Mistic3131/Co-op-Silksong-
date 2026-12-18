@@ -16,8 +16,8 @@ internal static class PickupChecks
         UnityEngine.Object.ActiveObjects = new[] { first };
         ulong firstKey = sync.GetLocalPickupClaimKey(first);
         check(firstKey != 0, "a unique dynamic pickup keeps the v12 key");
-        check(firstKey == (WorldObjectKey.HashString("room-a|0|3.00|4.00") & ~(1UL << 63)),
-            "dynamic wire key is unchanged");
+        check(firstKey == (WorldObjectKey.HashString("room-a|0|3.00|4.00") & ~((1UL << 63) | DropKeyMarker.DropPickupBit)),
+            "dynamic wire key is unchanged (position keys never overlap the persistent/drop bits)");
 
         var second = Drop(sceneA);
         UnityEngine.Object.ActiveObjects = new[] { first, second };
@@ -101,7 +101,7 @@ internal static class PickupChecks
         placed.gameObject.scene = sceneC;
         placed.transform.position = new Vector3(10.05f, 20.05f, 0);
         UnityEngine.Object.ActiveObjects = new CurrencyObjectBase[] { geoNear, geoFar, shardNear, placed };
-        ulong foreignKey = WorldObjectKey.HashString("room-c|0|9.00|20.00") & ~(1UL << 63);
+        ulong foreignKey = WorldObjectKey.HashString("room-c|0|9.00|20.00") & ~((1UL << 63) | DropKeyMarker.DropPickupBit);
         proximitySync.OnRemotePickupClaimed(CurrencyType.Rosaries, foreignKey, 10f, 20f);
         check(!geoNear.gameObject.activeInHierarchy && geoFar.gameObject.activeInHierarchy,
             "proximity claim removes the nearest dynamic rosary drop");
@@ -118,7 +118,7 @@ internal static class PickupChecks
         proximitySync.OnRemotePickupClaimed(CurrencyType.Rosaries, foreignKey, 10f, 20f);
         check(geoAfter.gameObject.activeInHierarchy,
             "replayed claim key does not remove a second drop");
-        ulong shardKey = WorldObjectKey.HashString("room-c|1|10.20|20.10") & ~(1UL << 63);
+        ulong shardKey = WorldObjectKey.HashString("room-c|1|10.20|20.10") & ~((1UL << 63) | DropKeyMarker.DropPickupBit);
         proximitySync.OnRemotePickupClaimed(CurrencyType.ShellShards, shardKey ^ 1UL, 10.2f, 20.1f);
         check(!shardNear.gameObject.activeInHierarchy,
             "proximity claim removes the nearest dynamic shell shard");
@@ -188,10 +188,19 @@ namespace SilksongCoop.Mod.State
         private readonly PickupPlugin _plugin = new();
         public SilksongCoop.Core.State.VitalsSyncService Vitals => _plugin.VitalsSync;
 
+        private void RememberPendingDropClaim(ulong key) { }
+        private void ClearPendingDropClaim(ulong key) { }
+
         private sealed class PickupPlugin
         {
             public SilksongCoop.Core.State.VitalsSyncService VitalsSync { get; } = new();
         }
+    }
+
+    public static class DropKeyMarker
+    {
+        public const ulong DropPickupBit = 1UL << 62;
+        public static bool TryGetKey(UnityEngine.GameObject? go, out ulong key) { key = 0; return false; }
     }
 }
 namespace UnityEngine

@@ -105,6 +105,7 @@ namespace SilksongCoop.Mod.State
         public static ulong ComputeFresh(Transform transform)
         {
             if (transform == null) return 0;
+            if (DropKeyMarker.TryGetKey(transform.gameObject, out ulong dropKey)) return dropKey;
             RefreshCacheIfStale();
 
             ulong key = ComputeUncached(transform);
@@ -225,7 +226,7 @@ namespace SilksongCoop.Mod.State
                 x.ToString("F2", System.Globalization.CultureInfo.InvariantCulture), "|",
                 y.ToString("F2", System.Globalization.CultureInfo.InvariantCulture));
 
-            return HashString(raw) & ~VitalsSyncService.PersistentPickupBit;
+            return HashString(raw) & ~(VitalsSyncService.PersistentPickupBit | DropKeyMarker.DropPickupBit);
         }
 
         /// <summary>

@@ -179,6 +179,18 @@ public sealed class PlayerData
     public string? BenchRespawnMarker { get; private set; }
     public void SetBenchRespawn(string marker, string scene, int type, bool facingRight) => BenchRespawnMarker = marker;
     public CollectableItemsData Collectables { get; } = new();
+    public HashSet<string> scenesEncounteredBench = new(StringComparer.Ordinal);
+    public HashSet<string> scenesEncounteredCocoon = new(StringComparer.Ordinal);
+    public FastTravelLocationData DiscoveredLocations = new();
+}
+
+public sealed class FastTravelLocationData
+{
+    public struct Data { public bool HasAppeared; public bool IsSeen; }
+    private readonly Dictionary<string, Data> _data = new(StringComparer.Ordinal);
+    public Data GetData(string name) => _data.TryGetValue(name, out var d) ? d : default;
+    public void SetData(string name, Data data) => _data[name] = data;
+    public IEnumerable<KeyValuePair<string, Data>> Enumerate() => _data;
 }
 
 public sealed class CollectableItemsData
@@ -267,8 +279,13 @@ public sealed class GameManager
     public static GameManager? instance;
     public int sceneNameHash => 0;
     public bool IsGameplayScene() => UnityEngine.SceneManagement.SceneManager.GetActiveScene().isLoaded;
-    public object? gameMap => null;
+    public GameMap? gameMap => null;
     public bool UpdateGameMap() => false;
+}
+
+public sealed class GameMap
+{
+    public void SetupMap(bool pinsOnly) { }
 }
 
 public sealed class RespawnMarker

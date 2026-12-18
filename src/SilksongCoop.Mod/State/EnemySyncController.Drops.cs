@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
+using SilksongCoop.Core.State;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -40,6 +42,15 @@ namespace SilksongCoop.Mod.State
         private const float DropCaptureIdleSeconds = 0.15f;
         private const float DropQueueTtlSeconds = 5f;
         private const float RemoteSuppressSeconds = 8f;
+        private const float PendingDropClaimTtlSeconds = 15f;
+        private const int MaxPendingDropClaims = 512;
+
+        /// <summary>
+        /// Enemy-drop pickups the partner already collected before this peer spawned (or
+        /// even received) the matching replica. Keyed by the stable drop key.
+        /// </summary>
+        private readonly Dictionary<ulong, float> _pendingDropClaims = new Dictionary<ulong, float>();
+        private readonly Queue<ulong> _pendingDropClaimOrder = new Queue<ulong>();
 
         private sealed class LocalDropCapture
         {
@@ -87,7 +98,9 @@ namespace SilksongCoop.Mod.State
                 if (IsSuppressedByRemoteDrops(healthManager) || IsSuppressedByRemoteDrops(target))
                 {
                     // This death is a replica of the partner's kill: its drop list is replayed
-                    // from the packet, the local random drops stay suppressed.
+                    // from the packet, the local random drops stay suppressed. Drop any stale
+                    // capture left by an earlier non-lethal/aborted Die call on this instance.
+                    _localDropCaptures.Remove(healthManager);
                     return;
                 }
                 if (_plugin?.SessionState?.IsConnected != true)
@@ -134,6 +147,15 @@ namespace SilksongCoop.Mod.State
                 if (hm == null) return true;
                 if (_plugin?.SessionState?.IsConnected != true) return true;
 
+                // Suppression must win over a stale capture: a remote death must never be
+                // captured and broadcast back as a second drop list.
+                if (IsSuppressedDeath(hm))
+                {
+                    _localDropCaptures.Remove(hm);
+                    SyncDiagnostics.DropReplicasSuppressed++;
+                    return false;
+                }
+
                 if (_localDropCaptures.TryGetValue(hm, out var capture))
                 {
                     if (capture.Overflow) return true;
@@ -141,12 +163,6 @@ namespace SilksongCoop.Mod.State
                     state.IsItem = false;
                     state.BeforeIds = SnapshotCurrencyIds();
                     return true;
-                }
-
-                if (IsSuppressedByRemoteDrops(hm))
-                {
-                    SyncDiagnostics.DropReplicasSuppressed++;
-                    return false;
                 }
             }
             catch (Exception ex)
@@ -176,7 +192,13 @@ namespace SilksongCoop.Mod.State
                     Vector2 velocity = Vector2.zero;
                     var rb = pickup.GetComponent<Rigidbody2D>();
                     if (rb != null) velocity = rb.linearVelocity;
-                    AddCapturedDrop(capture, kind, pickup.transform.position, velocity, false, null);
+                    int index = AddCapturedDrop(capture, kind, pickup.transform.position, velocity, false, null);
+                    if (index >= 0)
+                    {
+                        var entry = capture.Entries[index];
+                        ulong dropKey = ComputeDropKey(capture.Scene, capture.Key, index, kind, entry.PositionX, entry.PositionY);
+                        DropKeyMarker.Bind(pickup.gameObject, dropKey, capture.Key, index, false);
+                    }
                 }
             }
             catch (Exception ex)
@@ -197,6 +219,13 @@ namespace SilksongCoop.Mod.State
                 if (hm == null) return true;
                 if (_plugin?.SessionState?.IsConnected != true) return true;
 
+                if (IsSuppressedDeath(hm))
+                {
+                    _localDropCaptures.Remove(hm);
+                    SyncDiagnostics.DropReplicasSuppressed++;
+                    return false;
+                }
+
                 if (_localDropCaptures.TryGetValue(hm, out var capture))
                 {
                     if (capture.Overflow) return true;
@@ -208,12 +237,6 @@ namespace SilksongCoop.Mod.State
                     state.PrefabKind = (int)kind;
                     state.BeforeIds = SnapshotItemPickupIds();
                     return true;
-                }
-
-                if (IsSuppressedByRemoteDrops(hm))
-                {
-                    SyncDiagnostics.DropReplicasSuppressed++;
-                    return false;
                 }
             }
             catch (Exception ex)
@@ -245,7 +268,13 @@ namespace SilksongCoop.Mod.State
                     if (rb != null) velocity = rb.linearVelocity;
 
                     var kind = (EnemyDropKind)state.PrefabKind;
-                    AddCapturedDrop(capture, kind, pickup.transform.position, velocity, true, item.name);
+                    int index = AddCapturedDrop(capture, kind, pickup.transform.position, velocity, true, item.name);
+                    if (index >= 0)
+                    {
+                        var entry = capture.Entries[index];
+                        ulong dropKey = ComputeDropKey(capture.Scene, capture.Key, index, kind, entry.PositionX, entry.PositionY);
+                        DropKeyMarker.Bind(pickup.gameObject, dropKey, capture.Key, index, true);
+                    }
                 }
             }
             catch (Exception ex)
@@ -254,15 +283,15 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private static void AddCapturedDrop(LocalDropCapture capture, EnemyDropKind kind, Vector3 position, Vector2 velocity,
+        private static int AddCapturedDrop(LocalDropCapture capture, EnemyDropKind kind, Vector3 position, Vector2 velocity,
             bool isItem, string? itemName)
         {
-            if (capture == null || capture.Overflow) return;
+            if (capture == null || capture.Overflow) return -1;
             if (capture.Entries.Count >= EnemyDropSyncPacket.MaxEntries)
             {
                 capture.Overflow = true;
                 SyncDiagnostics.DropCaptureFailed++;
-                return;
+                return -1;
             }
 
             capture.Entries.Add(new EnemyDropEntry
@@ -275,6 +304,31 @@ namespace SilksongCoop.Mod.State
                 ItemName = isItem ? itemName ?? string.Empty : string.Empty
             });
             capture.Received = true;
+            return capture.Entries.Count - 1;
+        }
+
+        /// <summary>
+        /// Deterministic pickup key of one enemy-drop entry. Both the source (which captured
+        /// the local pickup at this position) and the peer (which spawns the replica at the
+        /// same captured position) derive the identical key, so CurrencySync claims and
+        /// CollectablePickupTaken events identify the exact matching copy even after the two
+        /// physics simulations drift apart.
+        /// </summary>
+        internal static ulong ComputeDropKey(string? scene, ulong enemyKey, int index, EnemyDropKind kind, float x, float y)
+        {
+            float roundedX = Mathf.Round(x * 100f) / 100f;
+            float roundedY = Mathf.Round(y * 100f) / 100f;
+            string raw = string.Concat(
+                "drop|", scene ?? string.Empty, "|",
+                enemyKey.ToString(CultureInfo.InvariantCulture), "|",
+                index.ToString(CultureInfo.InvariantCulture), "|",
+                ((int)kind).ToString(CultureInfo.InvariantCulture), "|",
+                roundedX.ToString("F2", CultureInfo.InvariantCulture), "|",
+                roundedY.ToString("F2", CultureInfo.InvariantCulture));
+            ulong hash = WorldObjectKey.HashString(raw);
+            ulong key = (hash & ~(VitalsSyncService.PersistentPickupBit | DropKeyMarker.DropPickupBit)) |
+                        DropKeyMarker.DropPickupBit;
+            return key == DropKeyMarker.DropPickupBit ? key | 1UL : key;
         }
 
         private static HashSet<int> SnapshotCurrencyIds()
@@ -562,6 +616,35 @@ namespace SilksongCoop.Mod.State
             return false;
         }
 
+        private static bool IsSuppressedDeath(HealthManager hm)
+        {
+            if (hm == null) return false;
+            if (IsSuppressedByRemoteDrops(hm)) return true;
+            var target = hm.SendDamageTo;
+            return target != null && !ReferenceEquals(target, hm) && IsSuppressedByRemoteDrops(target);
+        }
+
+        /// <summary>
+        /// Called from the CollectableItemPickup.DoPickupAction postfix when the local game
+        /// applied a partner's CollectablePickupTaken event. The game only grants the item and
+        /// hides its sprite; the pickup object itself stays active and could be collected a
+        /// second time. Mark it taken and deactivate it so it disappears on this peer too.
+        /// </summary>
+        public void OnRemoteCollectablePickupApplied(CollectableItemPickup pickup)
+        {
+            try
+            {
+                if (pickup == null) return;
+                pickup.SetActivation(true);
+                if (pickup.gameObject.activeInHierarchy)
+                    pickup.gameObject.SetActive(false);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[DropSync] OnRemoteCollectablePickupApplied failed: {ex.Message}");
+            }
+        }
+
         #endregion
 
         #region Apply remote drops
@@ -577,19 +660,29 @@ namespace SilksongCoop.Mod.State
                 if (_plugin?.SessionState?.IsConnected != true) return;
                 if (string.IsNullOrEmpty(packet.SceneName)) return;
 
-                // We rolled this death's drops ourselves (simultaneous kill): do not spawn a
-                // second copy of the partner's roll on top of our own.
-                if (packet.EnemyKey != 0 && _dropDeathRoles.TryGetValue(packet.EnemyKey, out byte role) && role == 0)
-                {
-                    SyncDiagnostics.Note($"[DropSync] ignored partner drops for enemy {packet.EnemyKey}: local death was the source");
-                    return;
-                }
-
                 string active = SceneManager.GetActiveScene().name;
                 if (!string.Equals(active, packet.SceneName, StringComparison.Ordinal))
                 {
                     EnqueueRemoteDrops(sender, packet);
                     return;
+                }
+
+                // Both peers rolled drops for this death (the kill happened on both sides
+                // before the death packet arrived). Pick one winner deterministically: the
+                // host's roll wins, the guest replaces its own drops with the host's list.
+                if (packet.EnemyKey != 0 && _dropDeathRoles.TryGetValue(packet.EnemyKey, out byte role) && role == 0)
+                {
+                    if (_plugin?.SessionState?.IsHost == true)
+                    {
+                        SyncDiagnostics.Note($"[DropSync] ignored partner drops for enemy {packet.EnemyKey}: local host death was the source");
+                        return;
+                    }
+
+                    RemoveLocalDropsForEnemy(packet.EnemyKey);
+                    RemoveLocalDropCapturesForEnemy(packet.EnemyKey);
+                    _dropDeathRoles[packet.EnemyKey] = 1;
+                    SyncDiagnostics.Note($"[DropSync] guest adopted host drops for enemy {packet.EnemyKey}");
+                    SilksongCoopPlugin.LogInfo($"[DropSync] Adopted host drop list for enemy {packet.EnemyKey} in '{active}'");
                 }
 
                 var drops = packet.Drops;
@@ -607,12 +700,29 @@ namespace SilksongCoop.Mod.State
 
                 SyncDiagnostics.DropBatchesReceived++;
                 int spawned = 0;
+                int skippedClaimed = 0;
                 _remoteDropApplyDepth++;
                 try
                 {
                     for (int i = 0; i < count; i++)
                     {
-                        if (SpawnDropReplica(drops[i]))
+                        var entry = drops[i];
+                        ulong dropKey = ComputeDropKey(
+                            packet.SceneName, packet.EnemyKey, i, entry.Kind, entry.PositionX, entry.PositionY);
+                        if (TryConsumePendingDropClaim(dropKey))
+                        {
+                            SyncDiagnostics.DropReplicasSuppressed++;
+                            skippedClaimed++;
+                            continue;
+                        }
+                        if ((entry.Kind == EnemyDropKind.ItemInstant || entry.Kind == EnemyDropKind.ItemMeat) &&
+                            _cosmeticHistory.ContainsKey((WorldEventType.CollectablePickupTaken, dropKey)))
+                        {
+                            SyncDiagnostics.DropReplicasSuppressed++;
+                            skippedClaimed++;
+                            continue;
+                        }
+                        if (SpawnDropReplica(entry, dropKey, packet.EnemyKey, i))
                         {
                             SyncDiagnostics.DropReplicasSpawned++;
                             spawned++;
@@ -623,7 +733,10 @@ namespace SilksongCoop.Mod.State
                 {
                     if (_remoteDropApplyDepth > 0) _remoteDropApplyDepth--;
                 }
-                SyncDiagnostics.Note($"[DropSync] spawned {spawned}/{count} replica drop(s) for enemy {packet.EnemyKey} ('{active}')");
+                SyncDiagnostics.Note($"[DropSync] spawned {spawned}/{count} replica drop(s) for enemy {packet.EnemyKey} ('{active}')" +
+                                     (skippedClaimed > 0 ? $" skipped_claimed={skippedClaimed}" : string.Empty));
+                if (skippedClaimed > 0)
+                    SilksongCoopPlugin.LogInfo($"[DropSync] Skipped {skippedClaimed}/{count} replica drop(s) for enemy {packet.EnemyKey}: already collected by partner");
             }
             catch (Exception ex)
             {
@@ -631,7 +744,66 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private static bool SpawnDropReplica(EnemyDropEntry entry)
+        /// <summary>
+        /// Removes this peer's local roll of a death when the host's authoritative drop list
+        /// wins a simultaneous kill. Only pickups bound to the dying enemy are touched.
+        /// </summary>
+        private void RemoveLocalDropsForEnemy(ulong enemyKey)
+        {
+            int removed = 0;
+            try
+            {
+                var currencies = UnityEngine.Object.FindObjectsByType<CurrencyObjectBase>(FindObjectsSortMode.None);
+                for (int i = 0; i < currencies.Length; i++)
+                {
+                    var pickup = currencies[i];
+                    if (pickup == null || !pickup.gameObject.activeInHierarchy) continue;
+                    if (!DropKeyMarker.TryGet(pickup.gameObject, out var marker)) continue;
+                    if (marker.EnemyKey != enemyKey || marker.IsItem) continue;
+                    pickup.Disable(0f);
+                    removed++;
+                }
+
+                var items = UnityEngine.Object.FindObjectsByType<CollectableItemPickup>(FindObjectsSortMode.None);
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var pickup = items[i];
+                    if (pickup == null || !pickup.gameObject.activeInHierarchy) continue;
+                    if (!DropKeyMarker.TryGet(pickup.gameObject, out var marker)) continue;
+                    if (marker.EnemyKey != enemyKey || !marker.IsItem) continue;
+                    pickup.SetActivation(true);
+                    pickup.gameObject.SetActive(false);
+                    removed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[DropSync] RemoveLocalDropsForEnemy failed: {ex.Message}");
+            }
+
+            if (removed > 0)
+                SyncDiagnostics.Note($"[DropSync] removed {removed} local drop(s) of enemy {enemyKey} in favour of host list");
+        }
+
+        /// <summary>
+        /// Drops the pending local capture (and its unsent batch) of an enemy whose death is
+        /// now replicated from the host's winning drop list.
+        /// </summary>
+        private void RemoveLocalDropCapturesForEnemy(ulong enemyKey)
+        {
+            if (enemyKey == 0 || _localDropCaptures.Count == 0) return;
+            List<HealthManager>? stale = null;
+            foreach (var pair in _localDropCaptures)
+            {
+                if (pair.Value.Key == enemyKey)
+                    (stale ??= new List<HealthManager>()).Add(pair.Key);
+            }
+            if (stale == null) return;
+            for (int i = 0; i < stale.Count; i++)
+                _localDropCaptures.Remove(stale[i]);
+        }
+
+        private static bool SpawnDropReplica(EnemyDropEntry entry, ulong dropKey, ulong enemyKey, int entryIndex)
         {
             try
             {
@@ -640,17 +812,17 @@ namespace SilksongCoop.Mod.State
                 switch (entry.Kind)
                 {
                     case EnemyDropKind.SmallGeo:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.SmallGeoPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.SmallGeoPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.MediumGeo:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.MediumGeoPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.MediumGeoPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.LargeGeo:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.LargeGeoPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.LargeGeoPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.LargeSmoothGeo:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.LargeSmoothGeoPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.LargeSmoothGeoPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.ShellShard:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.ShellShardPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.ShellShardPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.ShellShardMid:
-                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.ShellShardMidPrefab, position, velocity);
+                        return SpawnCurrencyReplica(GlobalSettings.Gameplay.ShellShardMidPrefab, position, velocity, dropKey, enemyKey, entryIndex);
                     case EnemyDropKind.ItemInstant:
                     case EnemyDropKind.ItemMeat:
                     {
@@ -668,6 +840,7 @@ namespace SilksongCoop.Mod.State
                         pickup.transform.SetPositionZ(UnityEngine.Random.Range(0.003f, 0.0039f));
                         var rb = pickup.GetComponent<Rigidbody2D>();
                         if (rb != null) rb.linearVelocity = velocity;
+                        DropKeyMarker.Bind(pickup.gameObject, dropKey, enemyKey, entryIndex, true);
                         return true;
                     }
                     default:
@@ -681,14 +854,65 @@ namespace SilksongCoop.Mod.State
             }
         }
 
-        private static bool SpawnCurrencyReplica(GameObject? prefab, Vector3 position, Vector2 velocity)
+        private static bool SpawnCurrencyReplica(GameObject? prefab, Vector3 position, Vector2 velocity,
+            ulong dropKey, ulong enemyKey, int entryIndex)
         {
             if (prefab == null) return false;
             var go = prefab.Spawn(position);
             if (go == null) return false;
+            DropKeyMarker.Bind(go, dropKey, enemyKey, entryIndex, false);
             var body = go.GetComponent<Rigidbody2D>();
             if (body != null) body.linearVelocity = velocity;
             return true;
+        }
+
+        private void RememberPendingDropClaim(ulong key)
+        {
+            if (key == 0) return;
+            float now = Time.unscaledTime;
+            PrunePendingDropClaims(now);
+            if (!_pendingDropClaims.ContainsKey(key))
+            {
+                if (_pendingDropClaims.Count >= MaxPendingDropClaims && _pendingDropClaimOrder.Count > 0)
+                {
+                    ulong oldest = _pendingDropClaimOrder.Dequeue();
+                    _pendingDropClaims.Remove(oldest);
+                }
+                _pendingDropClaimOrder.Enqueue(key);
+            }
+            _pendingDropClaims[key] = now + PendingDropClaimTtlSeconds;
+        }
+
+        private bool TryConsumePendingDropClaim(ulong key)
+        {
+            if (!_pendingDropClaims.TryGetValue(key, out float expires)) return false;
+            _pendingDropClaims.Remove(key);
+            return expires >= Time.unscaledTime;
+        }
+
+        private void ClearPendingDropClaim(ulong key)
+        {
+            _pendingDropClaims.Remove(key);
+        }
+
+        private void PrunePendingDropClaims(float now)
+        {
+            while (_pendingDropClaimOrder.Count > 0)
+            {
+                ulong oldest = _pendingDropClaimOrder.Peek();
+                if (_pendingDropClaims.TryGetValue(oldest, out float expires))
+                {
+                    if (expires > now) break;
+                    _pendingDropClaims.Remove(oldest);
+                }
+                _pendingDropClaimOrder.Dequeue();
+            }
+        }
+
+        private void ClearPendingDropClaims()
+        {
+            _pendingDropClaims.Clear();
+            _pendingDropClaimOrder.Clear();
         }
 
         private void EnqueueRemoteDrops(NetworkPeerId peer, EnemyDropSyncPacket packet)
@@ -745,6 +969,9 @@ namespace SilksongCoop.Mod.State
         {
             _remoteDropSuppressUntil.Clear();
             _localDropCaptures.Clear();
+            // Death roles and pending claims describe pickups of the previous room instance.
+            _dropDeathRoles.Clear();
+            ClearPendingDropClaims();
         }
 
         internal void ClearDropReplicationState()
@@ -754,6 +981,7 @@ namespace SilksongCoop.Mod.State
             _remoteDropSuppressUntil.Clear();
             _localDropCaptures.Clear();
             _dropDeathRoles.Clear();
+            ClearPendingDropClaims();
             _dropReconcileAt = 0f;
             _remoteDropApplyDepth = 0;
         }

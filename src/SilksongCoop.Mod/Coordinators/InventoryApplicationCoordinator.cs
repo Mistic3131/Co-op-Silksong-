@@ -95,6 +95,7 @@ namespace SilksongCoop.Mod.Coordinators
             _sharedBoolPollSeeded = false;
             _mapProgressSeeded = false;
             ResetBossProgressBaseline();
+            ResetWorldUnlockBaseline();
         }
 
         public void OnSessionEnded()
@@ -104,6 +105,7 @@ namespace SilksongCoop.Mod.Coordinators
             _sharedBoolPollSeeded = false;
             _mapProgressSeeded = false;
             ResetBossProgressBaseline();
+            ResetWorldUnlockBaseline();
         }
 
         public void Dispose()
@@ -119,6 +121,7 @@ namespace SilksongCoop.Mod.Coordinators
             PollSharedBools();
             PollMapProgress();
             PollBossProgress();
+            PollWorldUnlock();
         }
 
         /// <summary>
@@ -827,6 +830,7 @@ namespace SilksongCoop.Mod.Coordinators
 
                 if (!TrySendMapProgressSnapshot(transport, targetPeer, pd)) return false;
                 if (!TrySendBossProgressSnapshot(transport, targetPeer, pd)) return false;
+                if (!TrySendWorldUnlockSnapshot(transport, targetPeer, pd)) return false;
                 if (!TrySendCollectableStacks(transport, targetPeer, pd)) return false;
                 if (!TrySendFragmentProgress(transport, targetPeer, pd)) return false;
                 _fragmentPeers[targetPeer] = _fragmentRevision;

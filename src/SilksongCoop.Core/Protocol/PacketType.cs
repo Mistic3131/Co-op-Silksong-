@@ -52,6 +52,8 @@ namespace SilksongCoop.Core.Protocol
         /// <summary>Boss defeat PlayerData flags and Silk Heart count (silkRegenMax).</summary>
         BossProgress        = 0x5E,
         /// <summary>Short gameplay signal between partners (call for help, danger, thanks).</summary>
-        CoopSignal          = 0x5F
+        CoopSignal          = 0x5F,
+        /// <summary>World unlocks: fast travel stations/tubes, map pins/markers and bench/cocoon scene sets.</summary>
+        WorldUnlockSync     = 0x60
     }
 }

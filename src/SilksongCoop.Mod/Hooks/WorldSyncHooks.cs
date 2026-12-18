@@ -126,11 +126,43 @@ namespace SilksongCoop.Mod.Hooks
             if (RemoteApplyScope.IsActive || __instance == null) return;
             SilksongCoopPlugin.Instance?.EnemySync?.OnLocalCosmeticWorldEvent(WorldEventType.GateClosed, __instance.transform);
         }
+        private static readonly FieldInfo? CollectableActivatedReadField =
+            AccessTools.Field(typeof(CollectableItemPickup), "activatedRead");
+
+        /// <summary>
+        /// A remote-drop pickup that was already collected locally must not be granted a
+        /// second time when the partner's CollectablePickupTaken event arrives (both peers
+        /// picked their copy simultaneously). Skip DoPickupAction for such pickups.
+        /// </summary>
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(CollectableItemPickup), "DoPickupAction")]
+        public static bool PrefixCollectablePickup(CollectableItemPickup __instance, ref bool __result)
+        {
+            if (!RemoteApplyScope.IsActive || __instance == null) return true;
+            try
+            {
+                if (CollectableActivatedReadField?.GetValue(__instance) is bool alreadyTaken && alreadyTaken)
+                {
+                    __result = false;
+                    return false;
+                }
+            }
+            catch { /* ignore */ }
+            return true;
+        }
+
         [HarmonyPostfix]
         [HarmonyPatch(typeof(CollectableItemPickup), "DoPickupAction")]
         public static void PostfixCollectablePickup(CollectableItemPickup __instance, bool __result)
         {
-            if (!__result || RemoteApplyScope.IsActive || __instance == null) return;
+            if (!__result || __instance == null) return;
+            if (RemoteApplyScope.IsActive)
+            {
+                // Partner's CollectablePickupTaken applied locally: hide/deactivate the
+                // pickup object too, otherwise this peer can collect the same item again.
+                SilksongCoopPlugin.Instance?.EnemySync?.OnRemoteCollectablePickupApplied(__instance);
+                return;
+            }
             var plugin = SilksongCoopPlugin.Instance;
             if (plugin?.SessionState?.IsConnected != true) return;
             if ((plugin.SessionSaveSharing & SilksongCoop.Core.Protocol.Packets.SaveSharing.Inventory) == 0) return;
@@ -498,8 +530,15 @@ namespace SilksongCoop.Mod.Hooks
         })]
         public static void PrefixDie(HealthManager __instance)
         {
-            if (RemoteApplyScope.IsActive) return;
-            try { SilksongCoopPlugin.Instance?.EnemySync?.OnLocalEnemyDrops(__instance); } catch { }
+            if (RemoteApplyScope.IsActive || __instance == null) return;
+            try
+            {
+                // Die() early-returns for an already dead enemy; arming a capture for that
+                // call would leave a stale capture that could intercept a later remote death.
+                if (__instance.GetIsDead()) return;
+                SilksongCoopPlugin.Instance?.EnemySync?.OnLocalEnemyDrops(__instance);
+            }
+            catch { }
         }
 
         /// <summary>

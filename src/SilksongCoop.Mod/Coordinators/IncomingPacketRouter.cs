@@ -411,6 +411,15 @@ namespace SilksongCoop.Mod.Coordinators
                         _inventoryCoordinator.ProcessRemoteBossProgress(bossProgress);
                         break;
 
+                    case PacketType.WorldUnlockSync:
+                        if (!_handshakeCoordinator.CanShareWith(peer, SaveSharing.Inventory)) break;
+                        WorldUnlockPacket worldUnlock;
+                        try { worldUnlock = WorldUnlockPacket.Deserialize(ref reader); }
+                        catch (FormatException) { _diagnosticsProvider()?.RecordRejected(); return; }
+                        if (reader.Remaining != 0 || !PacketValidator.ValidateWorldUnlock(worldUnlock)) { _diagnosticsProvider()?.RecordRejected(); return; }
+                        _inventoryCoordinator.ProcessRemoteWorldUnlock(worldUnlock);
+                        break;
+
                     case PacketType.CoopSignal:
                         CoopSignalPacket coopSignal;
                         try { coopSignal = CoopSignalPacket.Deserialize(ref reader); }

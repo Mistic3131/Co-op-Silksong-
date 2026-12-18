@@ -96,7 +96,7 @@ public sealed class HeroController
 }
 public sealed class DamageHero { public GlobalEnums.HazardType hazardType; }
 namespace GlobalEnums { public enum HazardType { NON_HAZARD, SPIKES } }
-namespace SilksongCoop.Mod { public static class SilksongCoopPlugin { public static void LogWarn(string _) { } } }
+namespace SilksongCoop.Mod { public static class SilksongCoopPlugin { public static void LogWarn(string _) { } public static void LogInfo(string _) { } } }
 namespace UnityEngine
 {
     public struct Vector2(float x, float y)

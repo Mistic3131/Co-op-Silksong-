@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.12";
+        public const string PluginVersion = "4.1.13";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -419,6 +419,9 @@ namespace SilksongCoop.Mod
                 SessionBindingError = $"Game binding initialization failed: {ex.Message}";
                 Logger.LogError($"[Coop] {SessionBindingError}");
             }
+
+            try { SilksongCoop.Mod.Hooks.StorySkipHooks.Install(); }
+            catch (Exception ex) { Logger.LogWarning($"[StorySkip] hook install failed: {ex.Message}"); }
 
             // Create Clone Spawner
             var spawnerGo = new GameObject("SilksongCoop_CloneSpawner");
@@ -1119,10 +1122,16 @@ namespace SilksongCoop.Mod
             try
             {
                 // Run before polling either transport so queued packets cannot touch a new save.
+                // Only real gameplay scenes count as a loaded save: the menu flow passes through
+                // non-gameplay scenes (Quit_To_Menu, Opening_Sequence, cinematics) where profileID
+                // is still set and PlayerData still points at the previous instance. Observing the
+                // save scope there seeded the tracker with the stale object, so loading a save from
+                // the menu looked like a save switch and disconnected a peer that joined from the menu.
                 var game = GameManager.instance;
-                if (game != null && game.profileID > 0 && !game.IsMenuScene() &&
+                if (game != null && game.profileID > 0 && IsCoopGameplayScene(game) &&
                     _sessionSaveScope.Observe(game.profileID, PlayerData.instance))
                 {
+                    Logger.LogInfo("[Coop] Save scope changed in gameplay; leaving save");
                     OnLeavingSave();
                 }
 
@@ -1451,6 +1460,7 @@ namespace SilksongCoop.Mod
                 _harmony?.UnpatchSelf();
                 SilksongCoop.Mod.Hooks.BossFsmHooks.Uninstall();
                 SilksongCoop.Mod.Hooks.MapHooks.Uninstall();
+                SilksongCoop.Mod.Hooks.StorySkipHooks.Uninstall();
 
                 // The spawner, enemy sync and menu are separate DontDestroyOnLoad objects;
                 // destroying only the plugin's own GameObject leaked them into a reloaded

@@ -1,4 +1,4 @@
-# Silksong Co-op — coopfix fork
+﻿# Silksong Co-op — coopfix fork
 
 **Fork of the community co-op mod for Hollow Knight: Silksong** originally created by
 **[Nirok85](https://github.com/Nirok85)** and contributors
@@ -6,7 +6,7 @@
 
 This fork keeps the upstream co-op core and adds its own fixes and features. Own work started
 on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol **v15**): the
-first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.12 (coopfix30)**.
+first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.13 (coopfix31)**.
 Everything changed since 4.0.4-beta is listed in [FORK-CHANGELOG.md](FORK-CHANGELOG.md);
 upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,9 +18,9 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.12` / `coopfix30` (2026-12-18) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.13` / `coopfix31` (2026-12-18) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
-| Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x5F` CoopSignal (protocol stays v15) |
+| Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x5F` CoopSignal, `0x60` WorldUnlockSync (protocol stays v15) |
 
 ## What this fork adds over upstream 4.0.4-beta
 
@@ -33,7 +33,11 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 - **Bosses**: FSM event relay and phase alignment, bidirectional boss phase (0x59), BattleScene
   counters (0x5A), boss defeat flags and Silk Hearts for late joiners (0x5E).
 - **Enemies and drops**: position correction, FSM state alignment for regular mobs, drop
-  replication (0x58), pickup claim fixes.
+  replication (0x58), pickup claim fixes (stable drop keys, pending claims, host roll wins on
+  simultaneous kills).
+- **World unlocks (0x60)**: fast-travel station/tube flags, map pins/markers, encountered
+  benches/cocoons and Bay sub-travel discovered locations; **churchkeeper intro skip** in Bone
+  Bottom; **first mini-boss arena gate fix** (Moss Mother, `Tut_03`).
 - **Progress for late joiners**: quest progress (0x5C), map reveal (0x5D), map unlock flags,
   full quest snapshot and key items in the first snapshot, collectable stacks (0x5B).
 - **Map**: partner icons on the room map and the wide zone map, slot-based tint.
@@ -47,11 +51,12 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
 ## Status
 
-- Version **4.1.12 / coopfix30**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
-- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2090/2090**,
+- Version **4.1.13 / coopfix31**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2140/2140**,
   BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 49.
-- A live two-player game session has **not** been run for 4.1.12 yet. Treat the latest
+- A live two-player game session has **not** been run for 4.1.13 yet. Treat the latest
   coop-fix build as a candidate until it is played through.
+- Published as the first public release: [v4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13).
 
 ## Beta releases
 
@@ -63,8 +68,11 @@ Pre-built beta packages are attached to GitHub prereleases:
 - `SilksongCoop_<version>-coopfix<N>_full.zip` — full package with BepInEx 5.4.21 and
   `winhttp.dll`.
 
-Beta builds are for testing: install the same release on both clients. Latest beta:
+The first full release (not a prerelease) is
+[4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13);
+beta builds remain prereleases, for example
 [4.1.12-beta (coopfix30)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.12-beta).
+Install the same release on both clients.
 
 ## Hotkeys
 
