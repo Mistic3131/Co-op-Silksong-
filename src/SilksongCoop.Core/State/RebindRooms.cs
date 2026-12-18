@@ -83,10 +83,16 @@ namespace SilksongCoop.Core.State
         {
             lock (_lock)
             {
-                _downed[id] = new DownState { Scene = scene ?? string.Empty, Since = _clock() };
+                string room = scene ?? string.Empty;
+                // A resent/duplicated Down (the downed peer repeats its request until the host
+                // echoes acceptance) must not restart the window or drop a rescuer's pending Bind.
+                if (!_downed.TryGetValue(id, out var existing) || existing.Scene != room)
+                {
+                    _downed[id] = new DownState { Scene = room, Since = _clock() };
+                }
                 return upInRoom.Any(p => !_downed.ContainsKey(p))
-                    ? new List<RebindNews> { new RebindNews(RebindCocoonKind.Down, id, scene ?? string.Empty, 0) }
-                    : EndRoom(scene ?? string.Empty);
+                    ? new List<RebindNews> { new RebindNews(RebindCocoonKind.Down, id, room, 0) }
+                    : EndRoom(room);
             }
         }
 

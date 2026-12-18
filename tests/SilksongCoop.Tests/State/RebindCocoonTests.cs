@@ -247,6 +247,31 @@ namespace SilksongCoop.Tests.State
         }
 
         [Fact]
+        public void A_duplicated_down_keeps_the_window_and_the_pending_rescuer()
+        {
+            double now = 50.0;
+            var rooms = new RebindRooms(() => now);
+            rooms.Down(1, "R", new ulong[] { 2 });
+            rooms.Begun(2, 1);
+            now = 60.0;
+            Assert.Equal(new[] { new RebindNews(RebindCocoonKind.Down, 1, "R", 0) }, rooms.Down(1, "R", new ulong[] { 2 }));
+            Assert.Equal(10, Assert.Single(rooms.DownsFor("R")).Passed);
+            Assert.Empty(rooms.Expired(1));
+            Assert.Equal(new[] { new RebindNews(RebindCocoonKind.Freed, 1, "R", 1) }, rooms.Done(2, 1, 1));
+        }
+
+        [Fact]
+        public void A_down_in_another_room_replaces_the_old_one()
+        {
+            var rooms = new RebindRooms();
+            rooms.Down(1, "R", new ulong[] { 2 });
+            var news = rooms.Down(1, "Other", new ulong[] { 2 });
+            Assert.Equal(new[] { new RebindNews(RebindCocoonKind.Down, 1, "Other", 0) }, news);
+            Assert.Empty(rooms.DownedIn("R"));
+            Assert.Equal(new ulong[] { 1 }, rooms.DownedIn("Other"));
+        }
+
+        [Fact]
         public void Done_frees_with_the_heal()
         {
             var rooms = Downed();

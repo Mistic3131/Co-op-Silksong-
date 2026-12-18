@@ -41,7 +41,7 @@ public release **4.1.13**. Upstream history up to 4.0.4-beta is in
 ## 4.1.15 / coopfix33 (18.12.2026, unreleased local build)
 
 Local candidate after the 4.1.14 two-player test of 18.12. Build 0 warnings / 0 errors,
-xUnit 2413/2413, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Not pushed to GitHub.
+xUnit 2415/2415, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Not pushed to GitHub.
 
 - **Mobs no longer lag or teleport in a shared room**: the client never moves or snaps an
   enemy transform from host data anymore (position smoothing/extrapolation and the 8-unit
@@ -59,6 +59,25 @@ xUnit 2413/2413, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Not pushed
   delta-synced and was producing a desync + full enemy reconcile on almost every pickup.
   Three mismatching rounds within an 8-round window confirm a report; a matching round
   resets the count; the logged `localState=[...]` is the signature the round actually hashed.
+- **Rebind cocoon / fight watch after the live test** (`RebindRooms`, `RebindCoordinator`):
+  - `RebindRooms.Down` is idempotent for a resent `Down` in the same room (the window and a
+    pending rescuer's Bind are no longer reset); a down in another room still replaces it.
+  - The Bind at a friend's cocoon clears the rescue state only AFTER sending the outcome
+    (was zeroed by the local news path → `freed them (0)` and a double heal); the log now
+    reads `freed them (heal N)`.
+  - `RestoreHeroVisuals` clears stale locks (`GravityLocked` / `ControlLocked`), the death
+    flags, sets the idle state, hit box, gravity and control back, re-engages the camera —
+    a restored hero is never left standing locked. A new `_heroHeld` latch makes `Freed` /
+    `Ended` / `Risen` restore the hero even when `_downed` was lost (cocoon vanished while
+    the friend stayed held).
+  - `GoDown` refuses to enter a cocoon while a team wipe is already under way (the death
+    goes on); `OnSessionReset` / `OnSessionEnded` / `HandleDisconnected` release a local
+    down or fight watch (`session ended while down: hero restored`), so leaving the party
+    never leaves an invisible cocoon; a client repeats its `Down` once a second until the
+    host echoes it; `TickDown` compares the real scene; no friend left → the down ends.
+  - Wave arenas without a catalog entry (`key=''`): a finished BattleScene (host or the
+    guest's copy of the host's completion) raises the fight-won event (`NotifyArenaWon`),
+    so a player downed in it (cocoon or watch) comes back in play after the win.
 - **Boneyard (Bone Bottom) first story**: the Churchkeeper intro (`churchkeeper_intro`) and
   the collapse Weakness Scene (`bonetown_weakness`) are followed room cutscenes now, so a
   partner in the room shares the collapse instead of only skipping it; `StorySkipHooks`

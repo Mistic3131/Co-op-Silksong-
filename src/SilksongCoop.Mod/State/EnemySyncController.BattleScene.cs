@@ -145,6 +145,15 @@ namespace SilksongCoop.Mod.State
                     // has nothing to report.
                     if (!started && !completed) continue;
 
+                    // An arena that was just completed is a won fight even when it has no boss
+                    // catalog entry (key=''): let a player downed in it come back from the cocoon.
+                    if (completed &&
+                        (!_battleSceneLastSent.TryGetValue(key, out var previousSent) ||
+                         (previousSent.Flags & BattleSceneSyncPacket.FlagCompleted) == 0))
+                    {
+                        BossCoopService.NotifyArenaWon(sceneName);
+                    }
+
                     byte flags = (byte)((started ? BattleSceneSyncPacket.FlagStarted : 0) |
                                         (completed ? BattleSceneSyncPacket.FlagCompleted : 0));
                     int wave = scene.currentWave;
@@ -262,6 +271,9 @@ namespace SilksongCoop.Mod.State
                 {
                     var flags = new WaveArenaHostFlags { Completed = true, Won = true, At = Time.unscaledTime };
                     _hostArenaFlags[currentId] = flags;
+                    // The arena was won on the host: a player downed in it (cocoon or watch)
+                    // comes back even when the arena has no boss catalog entry (key='').
+                    BossCoopService.NotifyArenaWon(active);
                     if (!localCompleted)
                     {
                         target.DoEndBattle();

@@ -803,6 +803,27 @@ namespace SilksongCoop.Mod.State
             }
         }
 
+        /// <summary>
+        /// A wave arena (a BattleScene that is not one of the catalogued bosses, so no boss key was
+        /// ever tracked) finished in victory on this game: raise the fight-won event so a player
+        /// downed in it (a Rebind cocoon or a fight watch) comes back, like after a catalogued boss.
+        /// A catalogued fight's win is already announced by <see cref="TickFightState"/> / State won.
+        /// </summary>
+        public static void NotifyArenaWon(string? sceneName)
+        {
+            try
+            {
+                if (CoopBossFight.IsFightActive || _activeFightKey.Length > 0) return;
+                string scene = sceneName ?? string.Empty;
+                CoopBossFight.NotifyWon();
+                SilksongCoopPlugin.LogInfo($"{Prefix} arena won scene='{scene}'");
+            }
+            catch (Exception ex)
+            {
+                WarnThrottled($"{Prefix} NotifyArenaWon failed: {ex.Message}");
+            }
+        }
+
         private static bool SafeGetBool(PlayerData pd, string flag)
         {
             try { return !string.IsNullOrEmpty(flag) && pd.GetBool(flag); }
