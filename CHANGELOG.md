@@ -1,0 +1,1585 @@
+# Changelog
+
+## [Unreleased]
+
+- Clarify the save backup acknowledgment and which progress categories can be shared.
+- Report the Steam Build ID in startup and exported diagnostics when Steam makes it available.
+- Bound wallet-seed balances symmetrically so an extreme negative debt cannot reach `int.MinValue`, while keeping bounded replay debt working.
+- Clamp enemy snapshots to the receive-side entry cap and guard a null/short entry array so a caller cannot emit an undecodable snapshot.
+- Serialize the packet header magic field instead of hard-coded constants.
+- Remove per-datagram and per-frame allocations in the Steam receive path, the Player-2 palette re-assertion, and the progress-sharing panel styles.
+- Dispose the Steam lobby join call result on teardown so a late callback cannot mutate a dead transport.
+- Warn instead of silently passing when the game-backed Mod build is skipped in CI.
+
+## [4.0.4-beta.1] - 2026-12-01
+
+- The first co-op session requires confirmation that you checked your save backup. Currency, inventory and supported quest flags are separate opt-in options in the co-op menu.
+- Protocol v15 checks that peers chose the same save-sharing options. Install the same build and choose matching settings on every client.
+- Stable tags require a successful game-backed build. The release process verifies the exact CI archives and a manual test record before publishing.
+
+This prerelease requires matching v15 clients. Release preflight passed against Steam build 22479045 on Linux. Live Steam P2P, LAN/VPN and the full in-game matrix remain pending.
+
+## [4.0.3-beta.2] - 2026-11-30 (historical)
+
+- Reject UDP room codes with port zero in every recognized form, including codes pasted without a prefix or hyphens.
+- Reject negative packet rate-limit capacity and keep authentication challenges private by returning independent copies.
+- Clarify UDP troubleshooting and use the host's configured port when checking firewall or forwarding rules.
+
+## [4.0.3-beta.1] - 2026-11-29 (historical)
+
+- [Protocol v14](docs/protocol-v14.md) adds an ordered World catch-up marker after the initial quest and world replay. Update all peers together.
+- Replay guest quest flags and bench checkpoints for late joiners. Wait for the tool and crest manager before completing the initial inventory.
+- Retain item discoveries during transport backpressure and compare desync checksums with every peer in the same scene.
+- Preserve inventory transaction IDs across same-save reconnects. Recover unconfirmed wallet transactions without double credit, and extend world catch-up while quest or world replay makes progress.
+- Limit queued packets during load. Retry refused vitals and world updates, and wait for world objects to load before applying pending state.
+- Preserve pickup context on exceptions and remove partially created remote clones. Redact more room-code formats, bound diagnostic log reads and give exports unique filenames.
+- Local testing with two game clients on Windows verified UDP readiness, inventory sync and wallet recovery after reconnect. Live Steam P2P remains pending.
+- Install the same build on every peer. To roll back, reinstall v4.0.1 on every peer and use the corresponding save backup if needed.
+
+## [Historical development] - Unpublished 4.0.2
+
+- Development builds use [protocol v13](docs/protocol-v13.md). Update all peers together. v13 adds the origin scene to world-event packets and keeps deferred currency transactions in arrival order across save loading.
+- Identify mask and silk spool pickups when the source is available. Replay inventory, quest changes and lifecycle state after temporary send failures or same-save reconnects.
+- Validate mandatory game bindings before installing Harmony patches. Route menu connections through the asynchronous session lifecycle, wait for Steam lobby confirmation and honor remapped key hints.
+- Fix spectator camera toggling, recent-connection list updates and diagnostic redaction for recently departed peers and small UDP identifiers.
+- Merge legacy fragment totals and identified pickups without double credit. Wait for ordered Currency and Death catch-up markers before reporting readiness. Remove Steam display names from new mod log messages and redact legacy peer messages during export.
+
+## [4.0.1] - 2026-11-22
+
+- Correct release, protocol and gameplay verification status across current documentation. No code or protocol changes.
+
+## [4.0.0] - 2026-11-22
+
+- Retry the initial currency marker after the wallet snapshot and isolate Steam guest timeouts.
+- Display local synchronization stages and omit peer names, identifiers, and absolute paths from structured diagnostics.
+- Test the active handshake coordinator and add a seeded reliability soak with real UDP loopback and virtual groups.
+
+- Protocol v12 adds causal, bounded multipart wallet snapshots with physical pickup deduplication.
+- Preserve reliable unordered gaps, reject counter replays after GUID eviction, retry failed inventory application, and keep currency journals ordered under backpressure.
+- Exchange actual per-peer life state during readiness and reject stale resurrection notifications.
+- Bound deferred enemy damage proof by sender, sequence, encounter observations and age.
+- Check real hero bounds and solid ground during revive; run production adapter checks in CI and preflight.
+- Apply runtime tick-rate changes and synchronize permanent silk spool parts using raw silk capacity.
+- Fragment progression accounts for independent local and remote upgrades and defers while native conversion is in flight.
+
+Two-instance gameplay, Steam groups, Unity scene transitions and revive, and historical overlapping fragment pickups still require validation.
+
+---
+
+## Older history (pre-4.0.0) / История до 4.0.0
+
+The entries below predate the English 4.x series and are preserved in their
+original language so their wording is not altered by translation.
+
+Все значимые изменения проекта документируются в этом файле.
+
+Формат основан на [Keep a Changelog](https://keepachangelog.com/),
+и этот проект придерживается [Semantic Versioning](https://semver.org/).
+
+## [3.3.9] - 2026-11-12 (beta.3)
+
+### Исправлено
+
+- Повторная доставка пакета счётчика (фрагменты сердца, шелковые части) после вытеснения обычной истории транзакций больше не применяет приращение второй раз: GUID счётчиков хранится в течение всей сессии.
+- Пакет состояния квестов с числом записей больше 64 отклоняется как некорректный и учитывается в диагностике отклонённых пакетов вместо молчаливого обрезания.
+- Пакет состояния квестов с некорректным телом также учитывается как отклонённый.
+- Отправка transform-пакетов не засчитывается в статистику, если транспорт отказал; отказ пишется в лог.
+- Ошибки отключения транспорта больше не проглатываются молча.
+- При подготовке новой сессии сбрасывается transient-состояние синхронизации квестов (диалоговые базлайны и отложенные отправки); авторские изменения сохраняются для reconnect к тому же сохранению и комнате.
+
+### Изменено
+
+- HUD напарников прокручивается по страницам, если блоки не помещаются по высоте; подписи HP и шелка вынесены над полосами.
+- Интерфейс использует шрифт игры вместо загружаемого системного шрифта; добавлен мотив иглы на рамке окна.
+- Проверка артефактов по умолчанию ищет файлы в `dist/` и сверяет `-Version` с версией в `SilksongCoop.Mod.csproj`.
+- Упаковщик ZIP отклоняет drive-пути, дубликаты, конфликты «файл вместо каталога» и нерегулярные записи, а также зарезервированные имена Windows.
+- Bash-упаковщик работает без `sha256sum` (fallback на `shasum -a 256`) и с BSD `sed`.
+- CI и nightly проверяют TRX по детерминированному пути в `${RUNNER_TEMP}` и загружают именно его.
+
+### Документация
+
+- Инструкции по релизу уточняют, что тег `v*` запускает отдельный CI, и какие ref доступны для manual dispatch; чек-лист ссылается на актуальный `docs/protocol-v11.md`.
+- Описаны границы `QuestStatePacket` и семантика отклонения некорректных пакетов.
+- Добавлена карта документов; устаревшие планы и нормативный снимок протокола v8 явно помечены историческими.
+- План миграции 2.x → 3.0.0 оставлен как архивный сценарий без вводящего в заблуждение «текущего» шага обновления.
+
+### Ранее в beta.2
+
+- Протокол v11 передаёт изменения валюты как 32-битные числа. Обновите мод у всех участников.
+- Очереди Steam разделены по игрокам. Переполнение очереди или валютного журнала отдельного пира не разрывает связь с остальными игроками.
+- UDP отбрасывает слишком большие датаграммы и пакеты с неверным MAC. Начальный обмен ждёт, пока транспорт примет PeerReady.
+- Код комнаты скрыт в HUD и недавних подключениях. Уведомления помещаются по высоте экрана. Частичное появление меню отключено.
+- Проверка релизов отклоняет небезопасные и повторяющиеся пути ZIP. CI отдельно показывает результат сборки с игровыми DLL.
+- Отправка состояния врагов больше не отмечается успешной, если транспорт отказал: batch повторяется, а отложенный replay не теряет элементы очереди.
+- Исходный кошелёк повторяется при отказе транспорта; клиент завершает сессию с понятной причиной, если seed не пришёл за 20 секунд.
+- Отказы надёжных отправок (действия, скамья, квесты, инвентарь, receipt валюты, death lifecycle) логируются вместо молчаливой потери.
+- Начальный обмен завершается аддитивным маркером `CatchUpComplete` (0x22) внутри v11; старые сборки беты отклоняют неизвестный тип и продолжают работу.
+- Валютный журнал предупреждает о заполнении на 3/4 лимита до принудительного отключения.
+
+## [3.3.8] - 2026-11-10
+
+- Бета-версия обновлённого интерфейса: палитра, меню подключения, панель напарника, уведомления и диагностика.
+- Добавлены плавное появление меню и перенос длинных уведомлений. Интерфейс ещё не проверен визуально в игре.
+- Сборка мода в GitHub Actions стала opt-in: без зарегистрированного игрового runner job пропускается вместо вечного ожидания.
+
+## [3.3.7] - 2026-11-10
+
+- Протокол v10 требует одинаковых версий мода у обоих игроков. UDP использует 128-битные MAC и проверяет повторы.
+- События постоянного мира принимает только клиент от хоста. Переходы сцен и начальный обмен привязаны к готовности сохранения.
+- Очередь UDP сохраняет надёжные события при обычном переполнении окна подтверждений.
+- Кошелёк сверяется после обработки игровой очереди. Неподтверждённые операции повторяются при переподключении к той же комнате и сохранению.
+- Код комнаты исключён из постоянной истории и сообщений о подключении.
+- CI проверяет метаданные релиза. Сборка с игровыми DLL выполняется с доверенной ветки `master`.
+
+## [3.3.6] - 2026-11-10
+
+- Обновлены синхронизация валюты, врагов, инвентаря и индикация UDP-комнаты. Протокол v9.
+
+## [3.3.5] - 2026-11-10
+
+- Состояние кооператива очищается при выходе в главное меню. Проверяются точки возрождения, восстанавливается видимость напарника после гибели команды.
+- Исправлена обработка повторных событий мира, расходов валюты, очереди UDP и переподключения к лобби Steam.
+- Протокол v9 требует одинаковой версии игры и обновления мода у всех участников.
+
+## [3.3.4] - 2026-11-09
+
+Исправления по итогам повторного аудита 3.3.3. Протокол остаётся **v8**:
+новых пакетов, полей и изменений формата нет. Steam сравнивает полную версию
+мода, поэтому оба игрока должны обновиться до 3.3.4.
+
+### Исправлено
+
+- **Рассинхронизация валюты при встречных изменениях.** Положительная дельта
+  больше не поднимает кошелёк до устаревшего значения отправителя, если после
+  его предыдущего пакета было отправлено локальное изменение. A тратит 80,
+  пока B получает 10: оба сходятся к 30, а не к 110/30. Периодический resync
+  с нулевой дельтой также не воскрешает потраченное, пока локальное изменение
+  ещё в пути.
+- **Разные близко лежащие предметы больше не склеиваются.** Проверка по
+  радиусу применяется только между локальным подбором и заявкой партнёра
+  (две симуляции одного дропа). Две монеты из одной симуляции с разными
+  ключами кредитуются обе, даже если лежат в 0.1 единицы друг от друга.
+- **Кошелёк игры догоняет общий баланс.** После применения удалённой дельты
+  Unity-слой выравнивает `PlayerData.geo`/`ShellShards` по общему кошельку
+  Core, поэтому пропущенный gain больше не остаётся потерянным до
+  следующего 5-секундного resync.
+- **Одна вайп-волна — одна эпоха смерти.** Если игрок принял более высокую
+  эпоху партнёра, пока ещё перезагружался, завершение собственного респавна
+  больше не увеличивает эпоху второй раз. Настоящий пакет смерти партнёра
+  после неодновременного возрождения не отбрасывается как устаревший.
+- **Ручное отключение выполняет полную очистку.** Отключение из меню сразу
+  убирает клон партнёра, состояние смерти и наблюдателя, сбрасывает
+  inventory/enemy/quest-сессии и не оставляет героя без управления до
+  срабатывания резервного сценария. Раньше отложенное UDP-уведомление
+  игнорировалось после `SetDisconnected`.
+- **Отложенная смерть врага не обходит авторитет хоста.** Хост принимает
+  клиентскую заявку на смерть ещё не загруженного врага только при
+  ненулевом уроне; заявка с `Damage = 0` больше не применяется как
+  авторитетный snapshot при входе в сцену.
+- **Повторяемые боссы не остаются мёртвыми между попытками.** Смерти,
+  записанные во время boss sequence, помечаются отдельно и удаляются вместе
+  с per-enemy состоянием при завершении последовательности; обычные боссы
+  сцены по-прежнему переживают смену сцены.
+- **Ревизии сохраняемого состояния сравниваются по отправителю.** Реестр
+  хранит watermark для каждой пары «объект — отправитель». Задержанный пакет
+  A/4 после A/5 и B/1 больше не откатывает дверь, сундук или лифт.
+- **Steam: тайм-аут полностью закрывает P2P-сессию.** Поздний пакет от
+  покинутого хоста не может снова подключить клиента вне лобби.
+- **Steam: поздний `LobbyCreated` не подменяет новый запрос.** Очередь
+  поколений сопоставляет callback с исходным `CreateLobby`; лобби
+  просроченного запроса закрывается, а не принимается за текущее.
+- **Steam: `Kicked`/`Banned` обрабатываются как выход из лобби.** Исключённый
+  участник удаляется из транспорта и больше не проходит проверку членства.
+- **Выгрузка плагина восстанавливает героя и удаляет постоянные объекты.**
+  Снимаются наблюдатель и временная неуязвимость, уничтожаются отдельные
+  `DontDestroyOnLoad` объекты spawner/enemy-sync/menu, поэтому перезагрузка
+  плагина не оставляет вторые экземпляры.
+- **3+ experimental: action triggers уходят всем пирам.** Раньше их получал
+  только основной партнёр.
+
+### Проверки
+
+- **972/972 тестов** (8 новых регрессионных сценариев в
+  `tests/SilksongCoop.Tests/FullFixRegressionTests.cs`), 0 пропущено.
+- Release и Debug: **0 ошибок, 0 предупреждений** компилятора.
+- Детали исправлений: `docs/audit-fixes-3.3.4.md`.
+
+## [3.3.3] - 2026-11-09
+
+Исправления по итогам аудита 2026-11-08 и доработки UI. Протокол остаётся
+**v8**: новых пакетов и полей нет. Steam сравнивает полную версию мода,
+поэтому оба игрока должны обновиться до 3.3.3.
+
+### Исправлено
+
+- **Хост больше не принимает смерть от клиента без проверки.** Client `Death`
+  считается заявкой на урон: хост объединяет её со своим текущим HP и умирает
+  только при действительно летальном суммарном уроне. Расходящийся клиент не
+  может убить врага, который у хоста ещё жив.
+- **Двойной учёт удара хоста.** Если абсолютный HP хоста уже ниже локального,
+  он заменяет значение; аддитивное вычитание применяется только к удару,
+  который хост ещё не мог учесть.
+- **Snapshot не воскрешает врага после локального удара.** Snapshot, снятый до
+  последнего локального удара, может снизить HP или подтвердить смерть, но не
+  повышает HP.
+- **Поздний вход после удалённой смерти.** Смерть, применённая по пакету пира,
+  теперь попадает в `DeadEnemyRegistry` до `Die()`, поэтому late joiner получает
+  её из host snapshot/replay.
+- **Смерти и world-state не перетекают между сохранениями.** Replay-регистры
+  очищаются при смене `profileID` или загрузке нового `PlayerData`, но
+  сохраняются при переподключении в том же прохождении.
+- **Потеря quest-флагов на границе диалога.** Перед захватом диалогового
+  baseline отправляется дифф, накопленный после последнего 1 Hz poll.
+- **UDP hardening.** MAC проверяется до списания токена пира; невалидный MAC
+  больше не может исчерпать его rate-limit. Неподписанный duplicate handshake
+  не обновляет heartbeat и расходует отдельный endpoint-бюджет. Дубликат
+  handshake больше не может подменить peer id незавершённого challenge.
+- **UI hardening.** `GUI.color`/`contentColor`/`backgroundColor` восстанавливаются
+  после отрисовки меню; окно клампится к границам экрана; 1×1 текстуры больше не
+  используют невалидный 9-slice border; добавлен fallback шрифта при отсутствии
+  `Segoe UI`; кэш стиля тостов инвалидируется при смене скина;
+  `ConnectionHistory.Clear()` всегда удаляет сохранённый ключ.
+- **Читаемость и локализация.** Повышен контраст вторичного текста, увеличен
+  размер подзаголовков, локализованы метки `BW`, `KB/s`, `HP`, `Silk`.
+
+### Инфраструктура и качество
+
+- **Адаптивный UI.** Окно меню, тосты и панель диагностики подстраиваются под
+  маленькие разрешения и не выходят за экран; содержимое вкладок остаётся
+  доступным через прокрутку.
+- **`StateFlagReader` вынесен в Core.** Чтение флагов состояния игрока больше не
+  живёт внутри `NetworkOrchestrator`, покрыто тестами и сохраняет нулевые
+  аллокации после прогрева.
+- **Multi-peer broadcast.** Transform-пакет отправляется ровно один раз каждому
+  реальному получателю; больше нет отдельной отправки в `RemotePeerId` с
+  пропуском при обходе списка.
+- **Наблюдаемость.** Добавлен проект `BenchmarkDotNet` для заголовка, пакетов,
+  merge-пути врагов, snapshot-буфера и rate limiter; baseline записан в
+  `docs/perf-baseline-2026-11.md`.
+- **Надёжность.** Новые реальные UDP lifecycle-тесты, детерминированные
+  chaos-сценарии (потери/jitter/reorder/дубли), расширенные fuzz-кампании и
+  allocation-бюджеты. Добавлены `docs/coop-invariants.md` и
+  `docs/multiplayer-3plus-analysis.md`.
+- **CI/CD.** Матрица Linux/Windows, `--blame-hang`, ночной workflow с
+  расширенным fuzzing, автоматическая проверка артефактов
+  (`scripts/verify-artifacts.ps1`) и генерация release notes
+  (`scripts/release-notes.ps1`).
+
+### Тесты
+
+- 964/964 тестов, 0 пропущено; Release и Debug без ошибок и предупреждений
+  компилятора (только `NU1900`).
+- Новые файлы: `EnemySyncRemediationTests`, `SaveScopeTrackerTests`,
+  `UdpHandshakeRemediationTests`, `RealUdpLifecycleTests`,
+  `ChaosSimulationTests`, `ProtocolFuzzCampaignTests`,
+  `SerializationAllocationTests`, `StateFlagReaderTests`,
+  `EnemySnapshotSendPolicyTests`.
+- `tools/SilksongCoop.Probe`: headless-клиент для smoke-проверки реального
+  хоста без второго игрока.
+
+## [3.3.2] - 2026-11-08
+
+Патч производительности, связывания сервисов и наблюдаемости. Протокол остаётся
+**v8**: новых пакетов и полей нет; UDP-обмен совместим с 3.3.1, Steam сравнивает
+полную версию мода, поэтому оба игрока должны обновиться до 3.3.2.
+
+### Исправлено
+
+- **Единое состояние сессии.** `SessionService` теперь принимает существующий
+  `CoopSessionState` плагина вместо создания второго. UI, хуки и сетевые
+  менеджеры видят одно состояние `Connected`/`RemotePeerId`; исправлены
+  отсутствующие transform/vitals/inventory/death-пакеты.
+- **Согласованность транспорта.** `SessionService.StartHost`/`Connect` обновляют
+  и плагин, и `ITransportService`, а не только второй.
+- **Свежие ключи для постоянных записей.** Смертельные удары и world-события
+  используют `WorldObjectKey.ComputeFresh`, чтобы запись не расходилась с
+  обновлённым кэшем пира.
+- **Lifetime.** Менеджеры и `EventBus` отписываются при `OnDestroy`, транспорты
+  освобождаются через `Dispose`, а не только `Disconnect`.
+
+### Производительность
+
+- Кэшированы `RemotePeerIds`, `RemotePeers`, `ConnectedPeers` и снимки
+  `PeerRegistry`; steady-state чтения не аллоцируют.
+- UDP: кэшированный `HMACSHA256`, `TryComputeHash` в `stackalloc`,
+  `BinaryPrimitives` вместо `BitConverter.GetBytes`, pooled envelope/ACK/ping,
+  pooled payload для unreliable/sequenced, переиспользуемый drain-batch и
+  защита от reentrancy/потери событий.
+- UI: HUD, диагностика и тосты рисуются только на Repaint; буферы графиков,
+  watermark и rich-text тостов кэшированы.
+- Enforce: индексы врагов и Breakable/Gate, кэш ключей иерархии с 30-секундным
+  обновлением, объединённое snapshot-состояние и переиспользуемые буферы,
+  компилируемые quest-аксессоры.
+- Dash-ghost'ы прогреваются и возвращаются в пул без корутин; `RateLimiter`
+  кэширует фабрику; `NetworkOrchestrator` использует типизированные
+  state-flag-аксессоры.
+- Добавлен единый `PacketSender` и `NetworkLimits`; пороги reliable-backlog
+  больше не размазаны по файлам.
+
+### Тесты
+
+- 917/917 тестов, 0 пропущено; Release и Debug без ошибок и предупреждений
+  компилятора (только `NU1900`).
+- Новые файлы: `SessionStateWiringTests`, `PeerSnapshotAllocationTests`,
+  `PeerSnapshotRefreshTests`, `RateLimiterAllocationTests`.
+
+### Остаётся проверить вручную
+
+- Живой smoke двух клиентов (UDP/Steam) для 3.3.2.
+- Живой Steam 3+ (поздний вход, per-peer revive, promotion, длинная сессия).
+- Реальные потери/задержки, Harmony targets и прохождение квестов.
+
+## [3.3.1] - 2026-11-06
+
+Протокол остаётся **v8**: новых пакетов и полей нет. Исправления затрагивают
+интерпретацию уже существующих полей и порядок локальных операций. Версия 3.3.1
+несовместима по Steam с 3.3.0 (сравнивается полная версия мода); UDP-обмен
+продолжает работать, но исправленная семантика урона и очередей ожидает 3.3.1
+с обеих сторон.
+
+### Исправлено
+
+- **Возрождение в 3+.** Координатор выбирает ближайшего живого пира, а плагин
+  проверяет сцену и доступность именно выбранного пира. Раньше проверка сцены
+  могла относиться к другому игроку.
+- **Ложное «возрождён».** `PartnerReviveTrigger` теперь отправляется только после
+  подтверждённого возрождения (`ConfirmReviveAtPartner`), а не в момент запроса.
+  Ошибка или bench fallback больше не оставляют партнёров с неверным состоянием.
+- **Per-peer bench respawn.** Локальный respawn больше не помечает всех пиров
+  живыми; `BenchCheckpointUpdate` обновляет только отправителя. Solo fallback
+  также не воскрешает мёртвого третьего игрока и отправляет `SoloBenchRespawn`
+  только после завершения reload.
+- **Смерть сразу после respawn.** Убран пятисекундный фильтр, который отбрасывал
+  настоящий `SoloDeathOccurred`; устаревшие пакеты по-прежнему отсекаются по
+  epoch. Входящий `TeamWipeOccurred` теперь помечает всех пиров мёртвыми даже во
+  время локального reload.
+- **Одновременные удары.** Урон комбинируется аддитивно с дедупликацией по
+  отправителю и sequence. Пока хост считается авторитетом сцены (свежий snapshot),
+  клиент не убивает врага комбинированным уроном: HP ограничивается 1, а смерть
+  подтверждает хост своим death-пакетом или snapshot. Это не даёт запоздавшему
+  пакету удара, уже учтённому в snapshot, вызвать ложную смерть. Хост добивает
+  комбинированный летальный урон и рассылает death; в комнате без хоста клиенты
+  могут убить врага сами.
+- **Порядок snapshot и удара (второй проход).** Пакет удара от авторитетного пира
+  теперь применяется как абсолютное HP, а не вычитается из локального значения:
+  удар, уже вошедший в snapshot, больше не учитывается дважды. Удары и смерти от
+  остальных клиентов, пока хост активно симулирует врага, откладываются до
+  подтверждения хостом. Устаревший death-пакет отсекается по sequence до
+  применения.
+- **Откат persistent/world состояния.** Пакет, ожидавший загрузки сцены, больше не
+  применяется после того, как более новая ревизия уже была применена напрямую.
+  Очередь повторной обработки сверяется с `RevisionLedger` и отбрасывает stale
+  записи до вызова `SaveState`; это защищает двери, сундуки и лифты от отката.
+- **Размер quest-пакета.** Диф квестовых флагов теперь делится по фактическому
+  размеру сериализации, а не только по `MaxEntries`. 64 длинных имени PlayerData
+  превышали UDP-буфер приёма 2048 байт, из-за чего reliable-пакет не доставлялся.
+- **Пересекающиеся диалоги.** Незавершённые flush'ы квестовых флагов хранятся
+  списком: второй диалог больше не перезаписывает baseline первого, а входящий
+  пакет обновляет все ожидающие baseline. Устранены ложная повторная отправка и
+  потеря корректного diff.
+- **Steam lobby race.** Одновременные `CreateLobby` больше не создаются: новый
+  запрос хоста ждёт завершения предыдущего callback, поэтому старый `LobbyCreated`
+  не может быть принят за результат нового запроса. Добавлен таймаут ожидания.
+- **Reliable backpressure.** Отброшенные транспортом reliable-пакеты теперь
+  считаются (`DroppedReliablePackets`), предупреждение throttle'ится, а хост после
+  восстановления очереди повторно рассылает snapshot/world replay. Quest sync
+  повторно отправляет полный allowlist-снимок.
+- **Выбор цели revive.** Предпочитается живой пир в текущей сцене; пир в другой
+  комнате выбирается только если рядом никого нет, после чего срабатывает
+  bench fallback.
+- **Позднее подключение.** Каждому новому пиру планируется полный catch-up:
+  snapshot, смерти врагов, world/persistent события. События, применённые хостом
+  от другого пира, теперь сохраняются для повторной выдачи.
+- **Отправка snapshot.** Батч помечается отправленным только после успешной
+  сериализации и вызова транспорта; добавлена периодическая сверка раз в 10 с.
+- **Steam 3+.** Дополнительные пиры получили собственный heartbeat; oversized
+  датаграмма вычитывается и не блокирует канал; каналы опрашиваются
+  round-robin с per-channel лимитом; поздний lobby callback после timeout
+  больше не принимается.
+- **Релизная инфраструктура.** `package-release.ps1` работает без `-OutputDir`,
+  ZIP использует канонические `/` и заново создаётся при повторной упаковке,
+  добавлены проверка путей, обязательный SHA-256 BepInEx для внешнего архива и
+  manifest SHA-256 (теперь и для plugin-only). Preflight не запускает тесты поверх
+  неудачной сборки и проверяет все версии.
+
+### Тесты
+
+- 904/904 тестов, 0 пропущено; Release и Debug без ошибок компилятора и без
+  предупреждений (только `NU1900`).
+- Новые файлы: `DeathReviveTargetTests`, `EnemySyncServiceDamageTests`,
+  `EndToEndUdpReliabilityTests` (реальный reconnect к тому же host и
+  контролируемая потеря reliable-датаграммы), `EnemySyncAuthorityTests`
+  (абсолютный HP хоста, отложенные удары/смерти клиентов), `RevisionLedgerTests`
+  (порядок ревизий в очереди), `QuestStatePacketSizeTests` (размер датаграммы и
+  split), `ReliableBacklogDropTests` (наблюдаемость переполнения reliable-очереди).
+
+### Остаётся проверить вручную
+
+- Живой Steam 3+ (поздний вход, per-peer revive, promotion, длинная сессия).
+- Реальные потери/задержки и Harmony targets на конкретной версии игры.
+- Прохождение квестов и сохранение после quest sync.
+
+## [3.3.0] - 2026-11-04
+
+Фаза 3: фундамент для 3+ игроков. **Протокол остаётся v8** — существующие
+payload'ы не менялись. Основное изменение — экспериментальный Steam full-mesh:
+`[Network] SteamMaxPlayers` (2–8, по умолчанию 2) расширяет лобби, а death/revive,
+vitals и HUD теперь ведутся отдельно для каждого пира. UDP остаётся single-peer.
+Steam-лобби, как и раньше, требуют одинаковую полную версию мода; живой тест 3+
+клиентов ещё не проводился.
+
+### Добавлено
+- **`PeerRegistry`.** Потокобезопасный реестр пиров с состояниями
+  `Connecting`/`Authenticated`/`Ready`, временем подключения и событиями
+  добавления/обновления/удаления. `CoopSessionState.Peers` синхронизируется с
+  текущими `SetConnected`/`AddRemotePeer`/`RemoveRemotePeer`/`SetDisconnected`;
+  старый `RemotePeerId` продолжает работать для 2-игрокового кода.
+- **Единый broadcast.** `IMultiPeerTransport` + `TransportBroadcast.SendToAll`:
+  multi-peer транспорт делает один вызов, legacy-транспорт получает fallback
+  через `ConnectedPeers`. `LiteNetLibTransport` и `SteamP2PTransport` реализуют
+  новый интерфейс.
+- **Broadcast в sync-сервисах.** World/enemy, vitals, inventory, death и quest
+  пакеты теперь уходят всем подключённым пирам через `SendToAll`, а не только
+  `RemotePeerId`. Для текущей 2-игроковой сессии поведение не меняется.
+- **Диагностика реестра.** Diagnostics bundle выводит количество пиров, число
+  `Ready`, состояние каждого пира (id/state/role/время подключения) и
+  возможности транспорта.
+- **Приём пакетов от любого зарегистрированного пира.** `ProcessPacket` теперь
+  принимает пакеты от любого пира из `SessionState.RemotePeerIds`, а не только
+  от первого `RemotePeerId`. Для 2-игроковой сессии это тот же пир; снят жёсткий
+  блокер для будущего multi-peer транспорта.
+- **Steam full-mesh multi-peer (experimental).** `SteamMaxPlayers` (2-8, default 2)
+  расширяет Steam-лобби: primary peer сохраняет прежний путь, остальные члены
+  лобби подключаются как дополнительные пиры, шлют handshake друг другу и
+  получают broadcast-пакеты. При `SteamMaxPlayers=2` поведение идентично 3.2.0.
+  3+ режим помечен экспериментальным до живой проверки.
+- **Per-peer vitals и HUD.** `VitalsSyncService.RemotePeers` хранит снимок
+  здоровья/шёлка/апгрейдов для каждого пира; legacy `Remote*` по-прежнему
+  зеркалит первого пира. HUD рисует отдельный блок на каждого подключённого
+  игрока, приглушает его и показывает `DEAD`, когда пир мёртв; при отключении
+  primary следующий пир автоматически становится источником legacy-полей.
+- **Per-peer death/revive.** `DeathLifecycleCoordinator` регистрирует каждого
+  пира отдельно, хранит его alive/position и обновляет состояние по `sender`
+  входящего `DeathLifecyclePacket`. TeamWipe при spectate срабатывает только
+  когда не осталось ни одного живого партнёра; revive нацеливается на живого
+  пира. Plugin обновляет позиции всех клонов, снимает пира при disconnect,
+  применяет видимость клона по состоянию конкретного отправителя и показывает
+  статус-сообщения «X погиб» / «X возрождён».
+- **Явные возможности транспорта.** `IMultiPeerTransport` сообщает
+  `MaxRemotePeers` и `SupportsHostRelay`; UDP честно возвращает `1`/`false`,
+  Steam — `SteamMaxPlayers - 1`, а diagnostics bundle выводит эти значения.
+
+### Проверка
+- 850/850 тестов (реестр пиров, конкурентные upsert, broadcast fallback и
+  multi-peer путь, синхронизация реестра с сессией, per-peer vitals и death).
+- Release и Debug: 0 ошибок компилятора (только `NU1900`).
+- Протокол не менялся; UDP host-relay и feature-set handshake остаются
+  следующими шагами Фазы 3. Steam full-mesh проверен только сборкой — живой
+  Steam-сессии с 3+ клиентами в этой сессии не было.
+
+## [3.2.0] - 2026-11-03
+
+Фаза 2: синхронизация мира и бой. **Существующие payload'ы протокола не
+менялись (v8).** 3.2.0 добавляет опциональный `QuestStatePacket` (0x56), который
+старые пиры отбрасывают; UDP-формат совместим с 3.0.4. Дедупликация дропов по
+persistent ID и квестовый sync работают только когда обе стороны на 3.2.0;
+Steam-лобби, как и раньше, требует одинаковую полную версию.
+
+### Добавлено
+- **Фазы боссов.** При применении удара от напарника (и при понижении HP
+  авторитетным снапшотом) мод повторно испускает те же сигналы, что и локальный
+  `HealthManager.TakeDamage`: C#-событие `TookDamage` и PlayMaker-событие
+  `TOOK DAMAGE`. Урон при этом не применяется второй раз; фаза босса больше не
+  отстаёт на один удар.
+- **Polling persistent-объектов.** Раз в секунду `PersistentBoolItem` и
+  `PersistentIntItem` активной сцены сравниваются с последним известным
+  значением и изменения рассылаются напарнику. Это покрывает двери, сундуки и
+  лифты, которые меняют значение без немедленного `SaveState`; исходное
+  состояние сцены не рассылается, чтобы не заливать reliable-канал.
+- **Стабильный ключ дропов.** Физический дроп теперь опознаётся по persistent ID
+  своего `PersistentBoolItem` (scene + id + pickup-соль), а не по округлённой
+  позиции. Две копии, разлетевшиеся из-за физики, дают один и тот же ключ, поэтому
+  дроп засчитывается один раз. Динамические дропы без persistent ID по-прежнему
+  используют scene + тип + позицию с окном 0.5 юнита. Чистые правила ключей
+  вынесены в `StableObjectKey` и покрыты тестами.
+- **Понятный кросс-сценовый revive.** Если партнёр умер в комнате A, а второй
+  игрок ушёл в B, spectator-баннер и toast прямо сообщают, что возрождение
+  произойдёт у последней скамейки, а не телепортом через сцену.
+- **Квестовые флаги из диалогов.** Вокруг диалога с NPC снимается снапшот
+  bool/int-полей `PlayerData` по консервативному allowlist: синхронизируются
+  только имена, содержащие `Quest` (UI-поля `QuestPane...`/`...Msg` исключены).
+  Изменения уходят отдельным `QuestStatePacket` (0x56) и применяются у напарника
+  под `RemoteApplyScope`. Дополнительно раз в секунду сравнивается снапшот тех же
+  полей, чтобы поймать изменения вне диалога (подбор квестовых предметов,
+  скрипты). Чисто визуальные диалоги ничего не рассылают, потому что diff пустой;
+  флейворные `Met...`/`...Convo`-флаги не трогаются. Отключается через
+  `[Gameplay] SyncQuestFlags=false`.
+
+### Ограничения
+- **Квестовый sync — best-effort.** Синхронизируются только bool/int-поля
+  `PlayerData` из allowlist. Строки, списки, enum-поля и сюжетные флаги вне
+  allowlist не реплицируются; живой прогон квестов в этой сессии не выполнялся.
+- **Диалоговый текст не зеркалируется** — синхронизируется только результат
+  взаимодействия, а не UI-диалог.
+
+### Сборка
+- Mod-проект ссылается на `PlayMaker.dll` из установленной игры (как и на
+  остальные managed-сборки, `Private=false`); DLL в релиз не включается.
+
+### Проверка
+- 814/814 тестов, Release и Debug: 0 ошибок компилятора (только `NU1900`).
+- Живой smoke-тест фаз боссов и переходов сцен в этой сессии не выполнялся:
+  изменения затрагивают Unity/PlayMaker-путь и проверены сборкой.
+
+## [3.1.0] - 2026-11-03
+
+Фаза 1: UX и поддержка. **Протокол не менялся (v8).** Steam-лобби по-прежнему
+сверяет полную версию мода; UDP-сессия 3.0.4 ↔ 3.1.0 совместима по формату.
+
+### Добавлено
+- **Локализация RU/EN.** Все строки меню и F11-оверлея вынесены в
+  `SilksongCoop.Core.Localization.Loc`. Язык выбирается в Settings или через
+  `[UI] Language` (`Auto`/`English`/`Russian`); `Auto` следует языку ОС или
+  языку игры в Steam. Переключение применяется сразу, без перезапуска.
+  Отсутствующий перевод безопасно откатывается к английскому.
+- **Вводная подсказка при первом запуске.** Карточка «С чего начать» в меню
+  объясняет F10/F11 и кратчайший путь host/join; при старте показывается один
+  toast. Закрытие сохраняется в `[UI] OnboardingCompleted`; в Settings есть
+  кнопка «Показать снова».
+- **F11: состояние напарника.** Оверлей показывает, находится ли напарник в той
+  же сцене, жив ли он и насколько клон отстаёт по интерполяции, вместе с tick
+  rate и счётчиком отклонённых пакетов.
+- **Статус-строка на всех вкладках F10.** Видно «hosting / connecting /
+  connected» и «ожидание напарника» без перехода в Status.
+
+### Изменено
+- **Меньше кликов до типового сценария.** В Join вкладке недавние цели стоят
+  первыми и подключаются одним нажатием; поле адреса идёт ниже. На Host вкладке
+  код комнаты вынесен в крупный блок с кнопкой «Копировать код».
+- **Прокрутка содержимого вкладок.** Длинная вкладка Settings больше не
+  выталкивает кнопку отключения за пределы окна; окно меню увеличено до 600 px.
+- **Кнопки копирования шире** (90 px), чтобы русские подписи не обрезались.
+- Диагностический пакет включает выбранный язык и состояние onboarding.
+
+### Проверка
+- 780/780 тестов (добавлены тесты `Loc`: перевод, fallback, форматирование,
+  Auto-разрешение языка).
+- Release и Debug: 0 ошибок, 0 предупреждений компилятора (только `NU1900` —
+  недоступный NuGet-фид BepInEx).
+- Локализация и onboarding проверены сборкой и юнит-тестами; живой Unity
+  smoke-тест в этой сессии не выполнялся.
+
+## [3.0.4] - 2026-11-03
+
+Патч надёжности и наблюдаемости. **Протокол не менялся (v8).** Steam-лобби
+сверяет полную версию мода, поэтому для Steam обновите обе стороны; UDP-сессия
+3.0.3 ↔ 3.0.4 совместима по формату пакетов.
+
+### Исправлено
+- **Ложное срабатывание по близости для мира и дропов.** Та же защита, что в
+  3.0.3 для врагов, теперь покрывает `Breakable`/`Gate` и физические дропы:
+  позиционный fallback разрешён только при подтверждённой общей сцене и ровно
+  одном кандидате в радиусе 2,5 единиц. Иначе применяется только точный ключ
+  `scene + hierarchy` / `scene + type + position`. Отложенные world events
+  помнят отправителя и проверяют его присутствие при повторном применении.
+- **Отброшенный матч теперь виден в логе.** Предупреждение о неоднозначном
+  позиционном совпадении пишется не чаще раза в 5 секунд и указывает число
+  подавленных повторов, чтобы не заливать `LogOutput.log` в бою.
+
+### Добавлено
+- **Диагностический пакет.** Кнопка `Save Diagnostics File` на вкладке Settings
+  пишет в `BepInEx/SilksongCoop-diagnostics/` окружение, состояние сессии,
+  сетевые метрики, конфиг и хвост `LogOutput.log` (400 строк). Room code и
+  строки, похожие на токены, редактируются перед записью.
+- **Счётчик отклонённых пакетов.** Malformed/не прошедшие валидацию пакеты
+  учитываются в диагностике (видно в Status, F11 и diagnostics bundle), но не
+  спамят лог.
+- **Статус партнёра в меню.** Status показывает, находится ли партнёр в той же
+  сцене и жив ли он, а также адаптивный tick rate и задержку интерполяции клона —
+  это сразу объясняет «клон невидим», «удары не проходят» и «клон дёргается».
+  Tick rate также выводится в F11-оверлее.
+- **Нормализация конфига.** Значения вне документированных диапазонов
+  исправляются при старте, записываются обратно в `.cfg` и сопровождаются одним
+  предупреждением.
+- **Windows-скрипты релиза.** `scripts/package-release.ps1` (сборка + оба zip +
+  SHA256) и `scripts/preflight-release.ps1` (сверка версий, CHANGELOG, README,
+  чистота дерева, сборка и тесты). Bash-скрипт остаётся для Linux/macOS.
+
+### Безопасность
+- **Пакеты не от текущего партнёра отклоняются.** `ProcessPacket` проверяет, что
+  отправитель совпадает с `SessionState.RemotePeerId`; запоздавший пакет от
+  прошлого соединения больше не может изменить состояние новой сессии.
+  Отклонения учитываются в счётчике диагностики.
+
+### CI
+- Кэш NuGet-пакетов для Core и Mod-джоб.
+- `concurrency` отменяет устаревшие прогоны той же ветки.
+
+### Проверка
+- 770/770 тестов (добавлены тесты редактора логов).
+- Release и Debug: 0 ошибок, 0 предупреждений компилятора (только `NU1900` —
+  недоступный NuGet-фид BepInEx).
+- Изменённая логика матчинга и Steam-путь по-прежнему требуют живого
+  Unity/Steam smoke-теста; в этой сессии он не выполнялся.
+
+## [3.0.3] - 2026-11-03
+
+Патч стабильности. **Протокол не менялся (v8).** Steam-лобби сверяет полную
+версию мода, поэтому для игры через Steam обновите обе стороны; UDP-сессия
+3.0.2 ↔ 3.0.3 совместима по формату.
+
+### Исправлено
+- **Ложное попадание по близости.** Позиционный fallback при выборе врага теперь
+  работает только если отправитель подтверждённо находится в текущей сцене
+  (`CloneSpawner.IsRemoteInSameScene`) и в радиусе 2,5 единиц найден ровно один
+  живой враг. Иначе пакет применяется только по точному ключу
+  `scene + hierarchy`: удар из другой комнаты больше не может изменить HP
+  постороннего врага с похожими координатами.
+- **Steam: соединение до проверки версии.** `OnP2PSessionRequest` больше не
+  вызывает `NotifyPeerConnected`: установленный P2P-сеанс подтверждает только
+  членство в лобби, но не совместимость сборок. Соединение объявляется после
+  первого пакета, прошедшего проверку версии протокола.
+
+### CI
+- **Mod-джоба для PR.** Self-hosted сборка мода теперь запускается и для PR из
+  этого же репозитория (их ветки так же доверенны, как `master`). Форк-PR
+  по-прежнему исключены: запускать недоверенный код на self-hosted runner
+  небезопасно, поэтому такую ветку мейнтейнер собирает вручную. Порядок описан в
+  `docs/release-checklist.md`.
+
+### Не изменено
+- Набор тестов не менялся: 764/764. Изменённая логика завязана на Unity
+  (`HealthManager`, `CloneSpawner`), а Steam-путь требует живого клиента, поэтому
+  автоматических юнит-тестов для неё нет; проверка — сборка и существующий набор.
+
+## [3.0.2] - 2026-11-03
+
+Патч стабильности и безопасности. **Протокол не менялся (v8).** Steam-лобби
+сверяет полную версию мода, поэтому для игры через Steam обновите обе стороны;
+UDP-сессия 3.0.1 ↔ 3.0.2 совместима по формату, но исправления ниже нужны на
+обеих сторонах.
+
+### Исправлено
+- **HandshakeAck до challenge.** Клиент с room code больше не принимает ack,
+  пока HMAC-challenge не вывел session key: подделанный ack не может перевести
+  клиента в «connected» с чужим peer id и оборвать реальное подключение.
+- **Потерянные смерти врагов.** `TryAcceptHit` вызывается только после того, как
+  цель найдена; смерть ещё не активного врага кэшируется и применяется позже, а
+  не помечается применённой навсегда.
+- **Кросс-сценные смерти.** Отложенные смерти и мёртвые snapshot-записи ищут
+  только точный ключ (scene + hierarchy), поэтому не могут убить постороннего
+  врага, случайно оказавшегося рядом с координатами босса из другой сцены.
+- **Persistent-state поздно активированных объектов.** Индекс включает
+  неактивные объекты и перестраивается после неудачного прохода, поэтому
+  дверь/рычаг/сундук, активированный позже, всё равно получает состояние.
+- **Ревизии отложенных событий.** Сравнение учитывает `OriginPeerId`, как и
+  основная проверка `IsStaleRevision`; обновление от второго источника больше не
+  отбрасывается, пока сцена не загружена.
+- **Pre-auth rate limit.** Bucket на источник вместо одного общего: флуд одного
+  отправителя не блокирует handshake настоящего клиента; таблица bucket'ов
+  ограничена 1024 записями.
+- **Steam.** Проверка отправителя выполняется до проверки версии протокола и
+  `NotifyPeerDisconnected`; размер входящего P2P-пакета ограничен 64 КиБ;
+  `Dispose` освобождает зарегистрированные Steam-callback'и.
+- **Транспорт.** Wrap-aware сравнение sequence; ACK fallback между reliable-
+  пространствами разрешён только для legacy ACK с методом Unreliable.
+- **Реестр смертей.** При переполнении сначала вытесняется обычный враг, записи
+  боссов сохраняются для catch-up позднего игрока.
+
+### Тесты
+- 764 теста: добавлены регрессии на handshake до challenge, wrap-aware sequence,
+  изоляцию pre-auth rate limiter по источнику и вытеснение записей боссов.
+
+### Не изменено намеренно
+- Мёртвый враг с тем же ключом в той же сцене по-прежнему не «оживает» от
+  snapshot: это защита от ложного resurrection. Сброс записи происходит при
+  смене сцены; для арен с повторным респавном нужен отдельный сигнал возрождения.
+
+## [3.0.1] - 2026-11-03
+
+Патч безопасности и стабильности. **Протокол не менялся (v8).** Steam-лобби
+сверяет полную версию мода, поэтому для игры через Steam обновите обе стороны;
+UDP-сессия 3.0.0 ↔ 3.0.1 технически совместима, но в 3.0.0 нет описанных ниже
+исправлений.
+
+### Исправлено
+- **Security-фиксы, не попавшие в релиз 3.0.0.** Опубликованные DLL были собраны
+  до коммита `b38d97f`: в них не работал принудительный `RequireRoomCode`, не
+  отклонялись `WorldEvent`/`PersistentState` с `OriginPeerId == 0`, а в UI
+  отсутствовало предупреждение о direct-IP. 3.0.1 собран из `master` и содержит
+  эти изменения.
+- **Смерти боссов больше не теряются при смене сцены.** `DeadEnemyRegistry`
+  хранит признак босса: обычные враги по-прежнему забываются при загрузке сцены
+  (они возрождаются), а записи боссов остаются для catch-up позднего игрока.
+- **Отложенные смерти из snapshot.** Если снимок пришёл, пока сцена с боссом не
+  загружена, запись кэшируется и применяется после загрузки, а не теряется.
+- **Уникальные peer id.** Меню назначает хосту id 1, клиенту — id 2, поэтому
+  `OriginPeerId` в пакетах мира различает источник и при смене ролей без
+  перезапуска игры.
+- **AOI не глушит поток из-за одного далёкого пира.** Проверка интереса
+  выполняется для всех получателей в одной сцене; при 3+ игроках близкий
+  напарник получает трансформации, даже если другой находится далеко.
+- **Потокобезопасные singleton'ы.** Ленивое создание в `ServiceContainer`
+  сериализовано, поэтому одновременный `Resolve` с сетевого колбэка не создаёт
+  два экземпляра.
+- **Prune детектора десинка.** При переполнении истории удаляется самый дальний
+  от текущего раунда sample (старый или будущий), а не самый свежий.
+- **Документация.** README/README.ru больше не обещают multi-peer в v3.0 и не
+  советуют direct `IP:Port` для хоста из меню, который требует код комнаты.
+
+### Тесты
+- 757 тестов: добавлены регрессии на `DeadEnemyRegistry` и конкурентный
+  `ServiceContainer.Resolve`.
+
+## [3.0.0] - 2026-10-31
+
+**Обе стороны должны обновиться:** протокол поднят до v8 (пакеты событий мира и
+persistent-состояния получили поля ревизии и источника), сборки 2.2.x отклоняются
+и по версии handshake, и по ключу сессии.
+
+### Добавлено
+- **Ревизии и идемпотентность состояний мира.** `WorldEventPacket` и
+  `PersistentStatePacket` несут `StateRevision` и `OriginPeerId`; получатель
+  отбрасывает устаревшие и повторные ревизии, сравнивая их только в пределах
+  одного источника. Ревизия фиксируется и тогда, когда отложенное событие
+  применяется позже, после загрузки сцены.
+- **Сброс учёта ревизий при новой сессии** (`EnemySyncController.ResetSession`),
+  чтобы ревизии предыдущего хоста не блокировали новый сеанс.
+- **N-player подготовка.** `INetworkTransport.ConnectedPeers`,
+  `CoopSessionState.RemotePeerIds` (добавление/удаление, синхронизация с
+  `RemotePeerId`); трансляция трансформов обходит список получателей транспорта.
+  Сами транспорты по-прежнему держат одно соединение.
+- **Структурный логгер** `ICoopLogger`, реализованный плагином.
+- **Diagnostics:** `NetworkDiagnostics.ExportSnapshot()`.
+- **Тесты:** `FakeSteamTransport` и проверки версии протокола v8, полей пакетов
+  и `RemotePeerIds` (750 тестов).
+- Документация: `docs/protocol-v8.md`, `docs/state-authority.md`,
+  `docs/reconnect-and-resync.md`, `docs/migration-2.x-to-3.0.md`,
+  `docs/testing.md`, `docs/game-compatibility.md`, `docs/release-checklist.md`.
+
+### Изменено
+- Версия плагина и сборок — 3.0.0; `NetworkProtocol.Version` — 8,
+  метка ключа сессии — `SilksongCoop-Session-v8`.
+- `NetworkOrchestrator` больше не зависит от `SilksongCoopPlugin` (получает
+  `IPlayerCloneManager`, частоту тика и `INetworkDiagnostics`).
+- Спектатор-состояние вынесено в `SpectatorState`.
+
+### Не реализовано (не ожидать от 3.0.0)
+- Подключение более двух игроков: транспорты UDP/Steam держат одно соединение.
+- Host-authoritative арбитраж и голосование между пирами.
+- Протокол `SessionId`/`ConnectionEpoch` и delta-resync.
+- `GameCompatibilityReport` со стартовой проверкой патчей Harmony.
+
+## [2.2.2] - 2026-10-29
+
+Исправления по итогам разбора сетевого горячего пути.
+**Обе стороны должны обновиться:** протокол поднят до v7 (кадр desync-контроля
+получил собственный заголовок и номер раунда), сборки 2.2.1 отклоняются.
+
+### Исправлено
+- **AOI больше не режет поток трансформов.** В `InterestManager` регистрировался
+  только локальный игрок, поэтому проверка для удалённого пира всегда возвращала
+  `false` и позиция уходила 1 раз из 8 тиков (~3.75 Гц). Теперь регистрируется
+  и удалённый пир, а редкий heartbeat для далёкого партнёра ограничен по времени.
+- **Гистерезис AOI работает.** Условие сравнивало цель с наблюдателем
+  (`entity.Id == observerId`), из-за чего расширенный радиус не применялся
+  никогда. Видимость теперь хранится по паре (наблюдатель, цель).
+- **Ложные срабатывания детектора десинка.** Локальный и удалённый снимки
+  сравнивались без привязки ко времени; `PlayerData.geo` обновляется очередью
+  `CurrencyManager` и отстаёт от общего кошелька; checksum-кадры могли теряться
+  на unreliable-канале. Номер раунда теперь выводится из общего wall-clock
+  времени (`DesyncRoundSchedule`), а не из независимого таймера каждого пира:
+  одинаковый номер означает один и тот же временной бакет даже после
+  пропущенного интервала. Детектор хранит историю последних локальных снимков,
+  поэтому опоздавший checksum всё ещё сравнивается, а валюта берётся из
+  `SharedRosaries`. Повторные события ограничены кулдауном; проверка
+  приостанавливается, пока партнёр вне общей сцены (переход, смерть/спектатор)
+  или его клон ещё не создан.
+- **Steam проверяет версию протокола.** UDP отбрасывал чужие версии в
+  handshake, а Steam — нет: лобби проверяло только `PluginVersion`. Теперь хост
+  публикует `protocol_version` в данных лобби, клиент отказывается от
+  несовместимого лобби, а каждый игровой датаграм-пакет Steam несёт 2-байтовый
+  префикс версии, который проверяется до передачи пакета в игровой слой;
+  несовместимый пир немедленно отключается и не может остаться в сессии.
+- **Битые пакеты больше не выглядят как checksum.** Любой кадр с неверной
+  магией или неизвестным типом уходил в desync-детектор как строка и порождал
+  ложное событие плюс аллокацию `ToArray()`. Checksum-кадр получил собственный
+  magic (`CS`), фиксированную длину и номер раунда, а мусор отбрасывается.
+- **Checksum-канал 7 не читался в Steam.** `NetworkChannels.Max` указывал на 6,
+  поэтому Steam опрашивал только каналы 0–6. Добавлен `NetworkChannels.Desync`,
+  граница опроса поднята до 7.
+- **`AdaptiveTickRate`.** Нулевой/NaN тик из конфига давал `CurrentInterval = ∞`
+  и полностью останавливал трансформы; `Reset` не сбрасывал таймер.
+- **Монотонные таймстемпы пакетов.** `(uint)Environment.TickCount` зависел от
+  uptime машины и менял знак через ~24.9 дня. Все событийные пакеты теперь
+  используют `NetworkClock` на `Stopwatch`; `TransformSync` сознательно остаётся
+  в домене `Time.timeAsDouble`, потому что интерполяция сравнивает его с
+  игровым временем.
+- **Дрейф часов интерполяции и пауза отправителя.** Одноразовый offset
+  навсегда сдвигал снимки после односторонней паузы. Логика вынесена в
+  `InterpolationClock`: offset пересчитывается при расхождении больше секунды,
+  а пока игровое время отправителя стоит, пакеты упорядочиваются по sequence
+  и заменяют последний снимок вместо отбрасывания. После 300 мс замороженных
+  часов клон перестаёт экстраполировать устаревшую скорость и удерживает
+  последнюю позицию.
+- **AOI не сравнивает позиции из разных сцен.** Пока партнёр в другой комнате,
+  клон хранит координаты прошлой сцены; проверка дистанции ошибочно тормозила
+  поток до heartbeat. Теперь дистанционный гейт применяется только при
+  `IsRemoteInSameScene`, поэтому воссоединение сразу идёт на полной частоте.
+- **Reflection в горячем пути.** Флаги состояния героя кэшируются на тип:
+  вместо `GetProperty`/`GetField` на каждом тике (30–60 Гц) используются
+  скомпилированные геттеры с fallback на кэшированный reflection.
+- **Пул буферов.** Все возвраты в `ArrayPool<byte>` очищают массив
+  (`clearArray: true`); ошибка сборки конверта больше не оставляет буфер
+  в пуле и не съедает sequence number reliable-потока.
+
+### Изменено
+- **Батчинг удалён полностью.** Единственным продюсером был поток трансформов
+  с одним пакетом на тик, а окно накопления (8 мс) короче периода тика (33 мс):
+  группа всегда содержала одну запись и уходила без конверта, то есть экономии
+  не было. Вместе с отправителем убраны `PacketType.Batch`, парсер конверта и
+  его тесты — код без единого производителя.
+- **Удалён неиспользуемый код:** `IUIService`, `ArrayPoolHelper`,
+  `ValidateRoomCode`, `ScheduleReconnectRetry`, `KeybindManager.SetKeybind` /
+  `ResetToDefaults` / `GetAllKeybinds`, `NetworkDiagnostics.DumpToFile`,
+  `SilksongSkin.Invalidate`, неиспользуемые примитивы `PacketReader` /
+  `PacketWriter` и зарезервированные значения `PacketType`, которые никто
+  не отправлял и не обрабатывал.
+- **Версия 2.2.2.** `PluginVersion` и версии обоих csproj синхронизированы,
+  чтобы Steam-проверка `mod_version` действительно отсекала 2.2.1.
+- **CI: Mod-джоба включается переменной.** Вместо жёсткого `if: false` джоба
+  `mod` запускается на self-hosted runner с метками `self-hosted, linux,
+  silksong` при `ENABLE_MOD_CI=true` и проверяет `SILKSONG_MANAGED_DIR`.
+  Пока переменная не задана, джоба пропускается, а не висит в очереди.
+
+## [2.2.1] - 2026-10-28
+
+Исправления по итогам повторной проверки v2.2.0.
+**Обе стороны должны обновиться:** протокол поднят до v6 (HandshakeAck теперь
+аутентифицируется MAC после вывода ключа сессии, а мелкие пакеты могут
+агрегироваться в один датаграмм), сборки 2.2.0 отклоняются.
+
+### Исправлено
+- **Аутентифицированный HandshakeAck.** После challenge-response финальный ACK
+  подписывается усечённым HMAC-SHA256. Поддельный ACK с чужого endpoint больше
+  не может зафиксировать ложный peer id. Для сессий без room code (direct IP)
+  legacy-путь без MAC сохранён.
+- **ReliableUnordered действительно надёжен.** Пакеты ставятся в очередь на
+  retransmit, подтверждаются ACK, дедуплицируются по `(channel, sequence)` и
+  используют отдельное от ReliableOrdered пространство последовательностей.
+- **Устаревшие события транспорта.** `StartHost`/`Connect`/`Disconnect`
+  инвалидируют очередь событий; событие, захваченное до сброса сессии, больше
+  не может разорвать только что созданную сессию.
+- **Чистый старт новой сессии.** Смена транспорта и новое подключение сбрасывают
+  клоны, дедупликацию инвентаря, состояние врагов и сессионные счётчики.
+  Steam-колбэки `CreateLobby`/`JoinLobby` защищены generation-токеном и не
+  меняют состояние после `Disconnect`/смены транспорта.
+- **Steam heartbeat.** При отсутствии pong 15 секунд P2P-сессия и лобби
+  закрываются, UI получает `Timeout`; опрос ограничен 256 датаграммами за кадр.
+- **Хост после ухода напарника.** `Timeout` и новый `PeerDisconnected` возвращают
+  хоста в состояние `Hosting` с тем же room code; клиент не пытается
+  автоматически переподключаться к намеренно закрытой сессии.
+- **Catch-up мира.** Реестры `WorldEvent`/`PersistentState`/мёртвых врагов
+  переживают переподключение и смену сцены (кроме мёртвых врагов, которые
+  возрождаются при перезагрузке сцены), а ожидающие применения записи
+  повторяются бессрочно с интервалом 5 с вместо отказа через ~6 с.
+- **Ограничение реестров.** При переполнении вытесняется самая старая запись,
+  а не очищается весь реестр (иначе терялись уже известные смерти/события).
+- **Валидация `PersistentState`.** Целочисленные значения ограничены
+  ±1 000 000; проверки enum больше не используют reflection на каждом пакете.
+- **Поиск объектов мира.** При несовпадении хэша используется ближайший объект
+  в радиусе 2.5 юнита по авторитетной позиции.
+- **UI/диагностика.** F9 работает, роль отображается, история подключений
+  различает Steam и UDP, таймеры диагностики и тосты используют unscaled time,
+  призраки рывка возвращаются в пул на паузе, skin/font освобождаются при
+  выгрузке плагина.
+
+### Добавлено
+- **Агрегация пакетов.** Мелкие пакеты одного канала и метода доставки
+  объединяются в один датаграмм (`PacketType.Batch`); одиночный пакет уходит
+  без обёртки, приёмник разбирает конверт и диспетчеризует записи.
+- **Адаптивный сетевой тик.** При RTT > 400 мс или потерях > 10% частота
+  рассылки трансформаций плавно снижается с 30 до 15 Гц и восстанавливается
+  при улучшении связи.
+- **Area-of-interest.** Трансформации партнёра за пределами радиуса интереса
+  (с гистерезисом) отправляются реже, чтобы не тратить трафик вне экрана.
+- **Детектор рассинхронизации.** Раз в 5 с обе стороны сравнивают FNV-1a
+  хэш общего прогресса (сцена, max HP, улучшения, валюта) и пишут
+  предупреждение при расхождении; персональные позиции и здоровье в хэш не
+  входят.
+- **DI и EventBus.** Лёгкий контейнер сервисов и типизированная шина событий;
+  сетевой hot-path и колбэки vitals/inventory/death вынесены в
+  `NetworkOrchestrator` и sync-менеджеры.
+- **Headless E2E-тесты.** Реальный UDP-транспорт на loopback: подключение и
+  обмен трансформациями, disconnect/reconnect, reliable-ordered доставка.
+
+## [2.2.0] - 2026-10-28
+
+Исправления по итогам полного аудита кода (см. `docs/code-review-2026-10-28.md`).
+**Обе стороны должны обновиться:** протокол поднят до v4, сборки 2.1.0 отклоняются
+на handshake.
+
+### Безопасность (protocol v4)
+- **MAC на каждом post-handshake датаграмме.** Data/Ack/Ping/Pong/Disconnect
+  подписываются усечённым HMAC-SHA256 (8 байт) ключом сессии; кадры без MAC или с
+  неверным MAC отбрасываются. Поддельный `Disconnect`/`Ack`/`Data` из чужого
+  endpoint больше не проходит. Handshake/Challenge/ChallengeResponse/HandshakeAck
+  остаются без MAC (ключ ещё не установлен).
+- **Ключ сессии доменно отделён от challenge-подписи.**
+  `HMAC(roomCode, "SilksongCoop-Session-v4" || nonce)` — перехваченная подпись
+  challenge не позволяет подделывать MAC.
+- **80-битный секрет room code.** Код теперь
+  `SK-XXXX-XXXX-XXXX-YYYY-YYYY-YYYY-YYYY` (12 адресных + 16 случайных символов).
+  Легаси 20-символьные коды по-прежнему декодируются, но новые генерируются только
+  80-битными; перебор перехваченного handshake офлайн стал нецелесообразным.
+- **Per-endpoint handshake.** У каждого endpoint свой nonce; peer id коммитится только
+  для endpoint, приславшего валидный `ChallengeResponse`. Спуфенный handshake больше
+  не может подменить peer id реального клиента.
+- **Rate limit до аутентификации.** Глобальный bucket ограничивает
+  handshake/challenge/HMAC-работу и reflection; per-peer bucket увеличен под
+  легитимные replay-всплески.
+- **Ограничение датаграмм за кадр.** Не более 256 пакетов за `PollEvents`, чтобы флуд
+  не блокировал main thread.
+
+### Синхронизация мира
+- **Catch-up replay больше не обрезается.** Состояние мира отправляется очередью по
+  16 пакетов/20 мс с учётом `ReliableBacklogCount` транспорта; подтверждённые пакеты
+  освобождают окно, ни один `WorldEvent`/`PersistentState` не теряется.
+- **`PersistentState` для незагруженных сцен.** Пакеты, объект которых сейчас не
+  загружен, кэшируются (до 4096) и применяются после перехода в нужную сцену;
+  индекс `key → PersistentBoolItem/PersistentIntItem` строится один раз на сцену
+  вместо `FindObjectsByType` на каждый пакет.
+- **Steam: служебный канал RTT вынесен на channel 6.** `ActionTrigger` и
+  `SceneTransition` на канале 1 снова доставляются; README больше не называет канал
+  «неиспользуемым».
+- **Счётчики heart/silk частей.** Входящая дельта ограничена ±8/±6, число
+  `AddToMaxHealth`/`AddToMaxSilk` за пакет — не больше двух; `+100000` больше не
+  вешает игру.
+
+### Соединение и UI
+- **Таймаут хоста сохраняет hosting.** UDP-хост после таймаута остаётся в статусе
+  `Hosting` с тем же кодом комнаты (сокет слушает), а не показывает «Disconnected».
+- **Переключение транспорта закрывает предыдущий.** Steam-лобби/UDP-сокет больше не
+  остаются висеть при смене способа подключения.
+- **F9 теперь работает:** переключает, следует ли камера наблюдателя за напарником.
+- **Восстановление spectator-режима.** Включаются только те коллайдеры/рендеры,
+  которые мод сам отключил.
+- **GUI.skin восстанавливается** после отрисовки меню; статические текстуры
+  освобождаются в `OnDestroy`.
+
+### Производительность и диагностика
+- Кэш `Rigidbody2D`/хэшей клипов на transform-пути, кэш `Renderer` у клона,
+  кэш reflected-свойств клавиш.
+- Призраки рывка и инстансы материалов палитры уничтожаются при despawn клона.
+- Ошибки Core идут через `CoopLog.Sink` в `LogOutput.log`, а не только в debugger.
+- `PacketHeader.IsValidPacketType` и проверки типов кадра больше не используют
+  reflection на каждом пакете.
+
+### Тесты
+- 687/687 (было 682): добавлены `ProtocolV4SecurityTests` — 28-символьный код,
+  легаси-код, доменное разделение ключа, MAC-сессия host↔client, возврат хоста в
+  `Hosting` после таймаута.
+- Тест конкурентных отправок больше не зависит от планировщика thread pool.
+
+## [2.1.0] - 2026-10-28
+
+Исправления по итогам ревью [issue #1](https://github.com/Nirok85/silksong-coop-mod/issues/1)
+и [issue #2](https://github.com/Nirok85/silksong-coop-mod/issues/2). Существующие тесты
+не изменялись; добавлено 31 регрессионный тестов.
+
+### Безопасность и подключение
+- **UDP-хост требует код комнаты.** `HostUdpSession` включает `RequireRoomCode`; код
+  теперь показывается в меню (Host/Status/watermark) и копируется в буфер обмена, а не
+  только `IP:порт`. Прямое подключение по IP без кода к такому хосту отклоняется.
+- **Код комнаты содержит случайный секрет.** Старые 12 символов — детерминированное
+  кодирование IP:порта, поэтому знать адрес было достаточно, чтобы пройти HMAC. Меню
+  теперь выдаёт `SK-XXXX-XXXX-XXXX-YYYY-YYYY`: 40 случайных бит, не выводимых из адреса.
+  `TryCanonicalize` сохраняет секрет при вставке кода в любом регистре/формате, так что
+  обе стороны ключуют HMAC одинаковой строкой; легаси-коды продолжают работать.
+- **Steam P2P принимает только участников своего лобби.** `OnP2PSessionRequest` и
+  путь первого пакета проверяют членство в лобби; посторонний Steam-пользователь больше
+  не может занять слот.
+- **Проверка версии в Steam-лобби.** Хост пишет реальный `PluginVersion`, клиент
+  отказывается входить в лобби другого мода/версии (`VersionMismatch`).
+- **Границы прогрессии.** `PacketValidator` ограничивает `MaxHealth` (64),
+  `MaxSilkSpools` (16), текущий шёлк и кошелёк (100 млн) — изменённый клиент больше не
+  может записать в сейв партнёра произвольные значения.
+- **Harmony patches** ставятся по одному классу: ошибка сигнатуры одного хука больше не
+  оставляет остальные хуки не установленными. Имена ability-флагов проверяются по
+  реальным членам `PlayerData`.
+- **UDP-endpoint не захватывается до HMAC.** Хост больше не привязывает единственный слот
+  к первому handshake: endpoint коммитится только после успешного `ChallengeResponse`.
+  Раньше любой, кто первым отправил датаграмму, блокировал настоящего клиента.
+- **Неудачный ответ не сбрасывает challenge.** Подделанный `ChallengeResponse` больше не
+  инвалидирует nonce: легитимный клиент может ответить на тот же challenge (nonce живёт
+  10 секунд), а брутфорс невозможен из-за 40-битного секрета.
+- **Data-кадры до аутентификации отбрасываются.** Раньше неаутентифицированный пакет
+  мог сдвинуть окно reliable-последовательностей, из-за чего первые пакеты настоящего
+  клиента отбрасывались как дубликаты.
+- **Версия протокола в UDP-handshake.** Handshake/Ack несут `ProtocolVersion`; клиент
+  2.0.x и любая несовместимая сборка отклоняются до challenge, а не ломают разбор пакетов.
+
+### Смерть, возрождение и синхронизация
+- **Соло-возврат на скамейку не убивает напарника.** `ForceBenchRespawn(notifyPartner:false)`
+  отправляет `SoloBenchRespawn` вместо `TeamWipeOccurred`; живой партнёр в другой комнате
+  остаётся жив. Сам координатор больше не помечает напарника мёртвым, а приёмник не
+  сбрасывает `LastPartnerPosition` в (0,0) — иначе следующий таймер возрождения телепортировал
+  игрока в начало координат.
+- **Сброс залипшего флага вайпа.** Дисконнект во время наблюдения больше не оставляет
+  `_teamWipeInProgress` навсегда: флаги сбрасываются при дисконнекте/новом подключении,
+  а `ReadyForRespawn` обрабатывается и без активной сессии. Сессия теперь рвётся **до**
+  принудительного `PlayerDead`, иначе хук снова видел `Spectating` и подавлял перезагрузку
+  скамейки, оставляя героя без управления и коллайдеров. При реконнекте `_spectatorActive`
+  снимается через `ExitSpectatorMode()` (с восстановлением физики), а не просто обнуляется.
+- **`ReviveHealthPercent` больше не затирается.** `HeroController.MaxHealthKeepBlue()`
+  вызывает `PlayerData.MaxHealth()` и выставляет полное здоровье; теперь он выполняется
+  до назначения доли HP, поэтому конфиг действительно даёт 10–100 % вместо 100 %.
+- **Общий максимум здоровья не лечит.** При повышении максимума у напарника локальный
+  игрок больше не получает бесплатное полное лечение: обновляются `maxHealth`/`maxHealthBase`
+  и отправляется `HealthUpdate`.
+- **Поиск безопасной земли больше не падает.** `CompareTag("Hazard"/"Spikes")` бросает
+  `UnityException`, если тега нет в TagManager (в Silksong его нет). Ошибка прерывала
+  весь поиск, и возрождение всегда шло в позицию напарника; теперь теги проверяются
+  только если они реально определены.
+- **Синхронизация эпохи после респауна.** Новое событие `BenchCheckpointUpdate` не даёт
+  одной стороне «убежать» по эпохе и молча игнорировать смерти другой.
+- **Счётчики осколков маски/шёлка.** При подключении стороны сходятся на максимуме
+  (`*Init`), дальше пересылаются знаковые дельты — частичный прогресс больше не
+  перезаписывается значением напарника.
+- **Повторный вход получает инвентарь.** При дисконнекте сбрасывается сессионный дедуп
+  открытий (`ResetSessionState`); раньше `BroadcastInitialInventory` на реконнекте молча
+  ничего не отправлял, и новый напарник не узнавал уже синхронизированные способности,
+  инструменты и гребни.
+- **Кошелёк сверяется с `TotalWalletAmount`** при положительных дельтах; отрицательные
+  дельты не «воскрешают» потраченный баланс из устаревшего снимка. Дополнительно
+  `PickupUniqueId` теперь несёт монотонный sequence отправителя, поэтому повтор старого
+  пакета отклоняется даже после вытеснения его GUID из 500-записного окна.
+- **Удар клона** не срабатывает, если напарник в другой сцене; хитбокс считается от
+  `OriginX/OriginY` пакета, а не от интерполированного клона; один `HealthManager`
+  получает урон один раз за взмах (дедупликация по коллайдерам).
+
+### Мир, враги и дропы
+- **Общий HP врагов и боссов.** Удар героя применяется в симуляции атакующего, затем
+  рассылается авторитетный HP (`EnemySyncPacket`), а хост раз в секунду присылает
+  снапшот повреждённых/мёртвых врагов (`EnemySnapshotPacket`). Оба игрока бьют один пул
+  здоровья; урон напарника больше не считается приблизительно вокруг клона.
+- **Смерти от любых источников.** Отдельный хук `HealthManager.Die` реплицирует смерти от
+  кислоты, скриптов и столкновений врагов, а не только от ударов героя.
+- **Разрушаемые стены и врата.** `Breakable.Break` и `Gate.Open()` зеркалируются по
+  стабильному ключу сцены/иерархии (`WorldEventPacket`).
+- **Persistent-объекты.** `PersistentBoolItem`/`PersistentIntItem` (скриптовые двери,
+  рычаги, сундуки, тайники) синхронизируются по ключу «сцена + persistent id + тип»
+  (`PersistentStatePacket`), а хост повторяет их состояние при подключении. Двери,
+  состояние которых живёт только в PlayMaker FSM/`PlayerData` без persistent-компонента,
+  остаются локальными.
+- **Дропы валюты засчитываются один раз.** `CurrencySyncPacket` несёт стабильный ключ
+  физического дропа (сцена/тип/позиция) и координаты; получатель уничтожает свою копию
+  дропа, а повторная дельта с тем же ключом (или в пределах 0.5 юнита) не применяется.
+  Если локальная игра уже начислила валюту за этот дроп, она откатывается к общему итогу.
+- **Периодическая сверка кошелька.** Раз в 5 секунд стороны обмениваются итогом (delta=0,
+  max-merge), что убирает дрейф от пропущенных дельт и разных бонусов к дропу.
+
+### Транспорт и производительность
+- **Монотонные таймеры** (`Stopwatch`) для RTT, heartbeat, ретраев, nonce, token-bucket
+  rate limiter и Steam-таймаута подключения — перевод системных часов больше не рвёт
+  сессию и не замораживает лимитер.
+- **Переполнение reliable-буфера** больше не выбрасывает самый старый неподтверждённый
+  пакет (это оставляло вечную дыру в последовательности); новый пакет отклоняется без
+  расхода sequence, а переполненный reorder-буфер не подтверждается ACK, чтобы отправитель
+  повторил его позже.
+- **`ActionTrigger`** использует переиспользуемый `List<Collider2D>` вместо аллокации
+  массива на каждый удар.
+- **Steam-сессия не течёт при переподключении/рехостинге.** `StartHost`, `Connect` и
+  принятие приглашения покидают предыдущее лобби и закрывают P2P-сессию; невалидный
+  lobby id больше не переключает активный транспорт. Таймаут подключения теперь
+  уведомляет UI (раньше «Connecting» висел вечно).
+- **Порт UDP из конфига ограничивается 1024–65535.** Ручная правка `DefaultUdpPort = 0`
+  больше не приводит к тому, что хост биндит случайный порт, а код комнаты показывает 0.
+- **Steam RTT и потери измеряются.** Legacy Steam P2P API не отдаёт счётчики, поэтому
+  транспорт раз в секунду шлёт ping/pong на канале 1; F11-оверлей и адаптивная
+  интерполяция получают реальные значения вместо 0/`n/a`.
+
+### UI и настройки
+- Поле UDP-порта в настройках теперь редактируется (раньше перезаписывалось конфигом
+  каждый кадр).
+- `QualityPreset` Low/Medium/High применяется к tick rate и dash trail; ручные изменения
+  помечают пресет как Custom.
+- `EnablePlayer2DashTrail` и `Player2HueShift` реально применяются к клону и призракам
+  рывка; локальный dash trail получает корректные `onGround`/`wallSliding`.
+- `SyncClip` корректирует фазу длинных клипов по `NormalizedTime` (без повторного
+  запуска animation events).
+- `KeybindManager` перестаёт вызывать legacy `Input.GetKeyDown` после первого
+  исключения (в Unity 6 с New-Input-only это было исключение на каждую клавишу каждый
+  кадр); привязки продолжают работать через New Input System.
+- История подключений выключается через `[Network] SaveConnectionHistory = false`.
+- CI workflow перенесён в `.github/workflows/ci.yml`; тестовый проект собирается перед
+  `dotnet test`. Job сборки Mod на self-hosted runner подготовлена в
+  `docs/ci-mod-job.md` (включается переменными `ENABLE_MOD_CI=true` и
+  `SILKSONG_MANAGED_DIR`); применить её можно после выдачи PAT scope `workflow`.
+
+### Дистрибуция и лицензии
+- Добавлен `LICENSE` (MIT) для кода мода и `THIRD-PARTY-NOTICES.md` с полными текстами
+  лицензий BepInEx / UnityDoorstop (LGPL-2.1) и HarmonyX / MonoMod / Mono.Cecil (MIT).
+- Оба релизных архива теперь содержат `LICENSE`, `THIRD-PARTY-NOTICES.md` и `LICENSES/`.
+- `scripts/package-release.sh` кладёт лицензии в оба пакета автоматически.
+
+### Тесты
+- Добавлены `IssueFixesVerificationTests` (15): сверка кошелька, отсутствие воскрешения
+  баланса, монотонный sequence валюты, валидатор скамейки, границы vitals/валюты,
+  соло-возврат без вайпа (в т.ч. через транспорт), сохранение позиции напарника,
+  дедуп счётчиков, случайный секрет кода комнаты, устойчивость challenge к поддельному
+  ответу, незахват UDP-слота до HMAC, повторная отправка инвентаря после реконнекта.
+- Добавлены `EnemyAndPickupSyncTests` (16): roundtrip и валидация `EnemySync`/
+  `EnemySnapshot`/`WorldEvent`, монотонность HP и смерть один раз, отказ старых
+  снапшотов и воскрешения, ключ дропа в пакете, дедуп по ключу и по близости,
+  откат локального дропа после удалённого клейма.
+- Итого: **682/682 тестов проходят**, сборка 0 ошибок / 0 предупреждений компилятора.
+
+## [2.0.15] - 2026-10-27
+
+Первый релиз, собранный и проверенный против реальных игровых сборок Silksong
+(Unity 6 Mono x64). Мод-проект теперь компилируется с **0 ошибок / 0 предупреждений**.
+
+### Исправлено
+- **Mod не компилировался**: в `KeybindManager.cs` отсутствовал `using System.Reflection;`
+  и пять полей-флагов логирования (`_legacyInputLogged`, `_newInputLogged`,
+  `_keyboardTypeLogged`, `_keyboardCurrentLogged`, `_newInputExceptionLogged`),
+  на которые ссылались методы проверки ввода. Ошибки CS0246/CS0103 устранены.
+- **RateLimiter.RemovePeer** теперь вызывается и в `Disconnect`, и в `DropPeerForTimeout` —
+  состояние rate-limiter пира не остаётся в памяти после отключения.
+
+### Безопасность и валидация
+- **PacketValidator** расширен: добавлены проверки `DeathLifecycle`, `ItemUnlock`,
+  `SceneTransition`, `ActionTrigger`, `BenchCheckpointSync` (валидность enum-ов,
+  NaN/Infinity, границы координат, длины строк, непустые идентификаторы).
+  Все эти пакеты в обработчике плагина проверяются до применения.
+
+### Производительность
+- **PaletteSwapController** кэширует `Renderer.materials` (свойство аллоцирует массив
+  на каждый вызов) — меньше GC-мусора при смене палитры клона.
+- **ArrayPool&lt;byte&gt;** в broadcast hot-paths мода (`BroadcastLocalTransform`,
+  `BroadcastActionTrigger`, `BroadcastBenchCheckpoint`, `BroadcastSceneTransitionDeparture`).
+
+### Тесты
+- Добавлены `MaxStatsAndCloneSceneTests` (6): распространение max-health/needle/silk
+  между клиентами, защита от понижения максимума, клоны в разных сценах.
+- Итого: **651/651 тестов проходят**.
+
+### Сборка и релиз
+- `scripts/package-release.sh` — воспроизводимая сборка релизных архивов:
+  `SilksongCoop_v<version>.zip` (самодостаточный Windows: BepInEx 5.4.21 x64 + мод)
+  и `SilksongCoop_v<version>_plugin-only.zip` (только DLL + конфиг + `INSTALL.txt`).
+- Проверка перед публикацией: Mod собирается против реальных `Managed/`-сборок игры
+  (0 ошибок, 0 предупреждений), все 19 Harmony-хуков разрешаются в игровых сборках.
+- **HarmonyX закреплён на 2.9.0** — именно эта версия лежит в `BepInEx/core` поставки
+  BepInEx 5.4.21 (сборка против 2.10.2 создавала риск `MissingMethodException` в рантайме).
+
+## [2.0.14] - 2026-10-27
+
+
+### Безопасность и валидация
+- **PacketValidator** расширен: валидация `DeathLifecycle`, `ItemUnlock`, `SceneTransition`, `ActionTrigger`, `BenchCheckpointSync` (enum-ы, NaN/Infinity, bounds). Все пакеты в plugin data-handler теперь проверяются перед применением.
+- **RateLimiter.RemovePeer** теперь вызывается в `Disconnect` и `DropPeerForTimeout` — освобождение памяти на отключение пира.
+
+## [2.0.13] - 2026-10-27
+
+
+### Производительность
+- **ArrayPool<byte>** в hot-path Mod: `BroadcastLocalTransform`, `BroadcastActionTrigger`, `BroadcastBenchCheckpoint`, `BroadcastSceneTransitionDeparture` — арендуют буфер из пула и возвращают после отправки (0 аллокаций на трансформ/атаку/переход сцены).
+
+## [2.0.12] - 2026-10-27
+
+
+### Производительность
+- **ArrayPool<byte>** в горячем пути `LiteNetLibTransport.Send`: envelope-буферы арендуются из пула и возвращаются (unreliable — сразу после `SendTo`, reliable — при ACK/drop/сбросе сессии). 0 аллокаций на отправку трансформа.
+- Добавлен `EnvelopeLength` в `SentReliablePacket` для корректной повторной отправки арендованного буфера.
+
+## [2.0.11] - 2026-10-27
+
+
+### Улучшения
+- **Адаптивные таймауты** (п. 6 плана): heartbeat/connection-timeout масштабируются с RTT (`max(base, rtt*4+5000)`).
+- **Валюта**: initial sync использует `Math.Max` вместо перезаписи, чтобы не затирать локальный подбор.
+- **KeybindManager**: кэширование `Type`/`PropertyInfo` reflection (было на каждом кадре).
+- **README**: раздел «Известные ограничения» (RU+EN).
+- **Тесты**: добавлены `DeathStateMachineTests` (14) и `PropertyBasedTests` (8) — проверка переходов смерти/возрождения и свойств RoomCode/PacketValidator/Hermite/SnapshotBuffer/AnimationClipHasher. Итого 645/645.
+
+## [2.0.10] - 2026-10-27
+
+### Исправлено — Medium
+- **BUG-N16**: фиксированный 100 мс базовый интервал повторной передачи reliable-пакетов
+  не масштабировался с RTT — на WAN-каналах первая повторная отправка происходила
+  раньше, чем мог дойти ACK. Базовый интервал теперь `max(100, RTT)`.
+
+## [2.0.9] - 2026-10-27
+
+Второй глубокий аудит: исправлены оставшиеся баги сетевого слоя, смерти/возрождения,
+диагностики и UI. Добавлено 9 регрессионных тестов (**623/623 проходят**).
+
+### Исправлено — Critical
+- **BUG-N1**: `LiteNetLibTransport` вёл ОДИН счётчик последовательностей на канал, хотя
+  канал 0 одновременно несёт unreliable-поток трансформов (30 Гц) и reliable-пакет
+  контрольной точки скамейки. К моменту отправки reliable-пакета его sequence уходил
+  в сотни/тысячи, получатель ждал `0` и складывал пакет в буфер переупорядочивания
+  НАВСЕГДА — синхронизация скамейки (и любая другая reliable-нагрузка на общем канале)
+  не доставлялась. Счётчики разделены по паре (канал, метод доставки) — в UDP- и
+  mock-транспорте.
+- **BUG-N13**: при heartbeat/reliable-таймауте хост вызывал `Disconnect()`, который
+  ЗАКРЫВАЛ слушающий сокет. После любого сетевого сбоя хост переставал принимать
+  подключения, поэтому заявленный авто-реконнект клиента физически не мог сработать.
+  Теперь хост сбрасывает только пира (`DropPeerForTimeout`) и продолжает слушать порт.
+  Заодно роль `Host` восстанавливается при повторном подключении (`SetConnected(peer, role)`),
+  иначе после таймаута хост считался клиентом.
+- **BUG-N14**: `InventorySyncService.OnItemUnlocked` срабатывает и на ЛОКАЛЬНЫЕ находки,
+  а плагин подписывал на него `ApplyRemoteItemUnlock` — игрок повторно применял свой же
+  предмет через «удалённый» путь (повторный `Unlock()`, возможный сброс экипированного
+  гребня). Добавлено отдельное событие `OnRemoteItemUnlocked`, плагин слушает только его.
+
+### Исправлено — High
+- **BUG-N3**: устаревший room code от предыдущего хостинга использовался при подключении
+  по прямому IP:port — клиент заявлял «у меня есть код», хост проверял HMAC своим кодом,
+  подпись не сходилась, и соединение не устанавливалось никогда. Для прямых адресов код
+  теперь сбрасывается.
+- **BUG-N5**: Steam-транспорт принимал первый пакет от ЛЮБОГО Steam-пользователя, если
+  владелец лобби ещё не был известен (у клиента это позволяло перехватить сессию).
+  Первым пира может назначать только хост.
+- **BUG-N6**: `RoomCodeCodec.IsDeprecatedCode` считал устаревшим кодом любой 8-символьный
+  ввод, в том числе IPv4-адрес вида `10.0.0.1` — `Connect()` бросал «8-character codes are
+  deprecated» вместо подключения. Проверка учитывает только символы Crockford Base32.
+- **BUG-N7**: `SessionState.RoundTripTimeMs` и `NetworkDiagnostics.CurrentPing` никогда
+  не обновлялись — интерфейс всегда показывал 0 мс, а адаптивное окно интерполяции
+  (`ComputeAdaptiveDelay`) не реагировало на реальный пинг. RTT и потери теперь берутся
+  из активного транспорта (`INetworkTransport.RoundTripTimeMs/PacketLossPercent`).
+- **BUG-N8**: клон погибшего напарника навсегда замирал в точке смерти — мёртвый игрок
+  перестаёт слать трансформы, но никто не скрывал клон. Пакеты смерти (`SoloDeathOccurred`,
+  `TeamWipeOccurred`, `PartnerReviveTrigger`) теперь скрывают/показывают клон.
+- **BUG-N10**: если `HeroController` отсутствовал в момент возрождения у напарника,
+  `ReviveAtPartner` тихо выходил, оставляя координатор в состоянии `RespawningAtPartner`
+  без таймера и управления (софтлок). Теперь выполняется откат на респаун у скамейки.
+
+### Исправлено — Medium
+- **BUG-N2**: `_lastReceivedMs` обновлялся ДО проверки отправителя, поэтому любой
+  посторонний/поддельный датаграмм продлевал жизнь мёртвой сессии. Проверка отправителя
+  идёт первой (и раньше rate limiter — чужой пакет больше не тратит токены пира).
+- **BUG-N4**: в Sequenced-канале `latest == 0` считалось «ещё ничего не было», поэтому
+  дубликаты первого пакета (sequence 0) доставлялись многократно. Используется явный
+  флаг инициализации канала.
+- **BUG-N9**: `DashTrailController.UpdateLifecycle` вызывался дважды за кадр
+  (`RemotePlayerController.Update` + собственный `Update`), из-за чего таймеры рывка
+  шли вдвое быстрее, а состояние «на земле» у клона игнорировалось. Добавлен флаг
+  `SelfTick` и защита «один тик на кадр».
+- **BUG-N11**: после запуска Steam-лобби меню автоматически переключалось на вкладку
+  STATUS, а кнопка «Invite Steam Friends…» оставалась только на вкладке HOST — пригласить
+  напарника сразу было невозможно. Кнопка и ID лобби добавлены на вкладку STATUS.
+- **BUG-N12**: тело room code может само начинаться с `SK` (адреса 204.192.0.0/10);
+  при вставке кода без префикса `SK` первые два символа срезались и код не декодировался.
+  Префикс без дефиса отбрасывается только если после него ровно 12 символов кода.
+- **Диагностика**: добавлен расчёт потерь по разрывам последовательностей unreliable-потока
+  (окно 5 с), который теперь питает график Loss в оверлее F11 и строку Packet Loss.
+- **BUG-N15**: `ToastNotifier.Draw` создавал новый `GUIStyle` на каждый тост при каждом
+  вызове `OnGUI` (2–4 раза за кадр, до 4 тостов) — постоянный GC-мусор в бою. Стиль
+  кэшируется (та же проблема, что BUG-P2 в оверлее диагностики).
+
+### Тесты
+- Новый файл `tests/SilksongCoop.Tests/RemainingBugsRegressionTests.cs` — 9 тестов,
+  покрывающих N1/N3/N4/N6/N7/N12/N13/N14 (включая проверку, что хост остаётся на связи
+  после отключения пира и принимает нового).
+
+## [2.0.8] - 2026-10-27
+
+### Исправлено — Critical
+- **BUG-A1**: после вайпа команды и респауна на скамейке герой оставался без коллайдеров,
+  гравитации и управления (софтлок) — `OnBenchRespawnCompleted` восстанавливал только
+  рендереры, а `ExitSpectatorMode` вызывался лишь при дисконнекте напарника. Добавлен
+  флаг `_spectatorActive`: теперь рест-скрипт возвращает гравитацию (`AffectedByGravity`),
+  управление (`RegainControl`) и все коллайдеры.
+- **BUG-A2**: клиент никогда не рассылал хосту начальные Vitals, валюту и инвентарь —
+  первичная синхронизация была обёрнута в `if (transport.IsHost)`. Хост видел пустой HUD
+  напарника и считал его гвоздь 0-го уровня. Теперь обе стороны инициализируются
+  и рассылают состояние при подключении.
+- **BUG-A3**: потеря ненадёжного `HandshakeAck` блокировала UDP-подключение — хост уже
+  считал себя подключённым и отбрасывал повторные Handshake. Клиент теперь ретранслирует
+  Handshake каждые 500 мс, хост переотправляет Ack на дубликат, а при активной аутентификации
+  переотправляет ТОТ ЖЕ nonce (новый nonce инвалидовал ответ в полёте).
+- **BUG-A4**: `CurrentEpoch` никогда не передавался по сети — переподключившийся клиент
+  начинал со старой эпохой, и все пакеты смерти молча отбрасывались (`packet.Epoch != CurrentEpoch`),
+  взаимно зависая в спектаторе. Теперь обе стороны сбрасывают эпоху на 1 при подключении
+  (`SynchronizeEpochForNewSession`), а более высокая входящая эпоха принимается как авторитетная.
+
+### Исправлено — High
+- **BUG-B1**: проверка heartbeat-таймаута выполнялась только на хосте — клиент с вылетевшим
+  хостом навсегда оставался «подключённым», и автореконнект не запускался. Таймаут теперь
+  симметричный.
+- **BUG-B2**: хост UDP не вызывал `SetRoomCode(code)` — `_roomCode` оставался `null`,
+  HMAC Challenge-Response был мёртвым кодом. Код комнаты теперь передаётся в транспорт;
+  прямые IP-клиенты помечаются флагом в Handshake и сохраняют прежний открытый путь.
+- **BUG-B3**: `UnityGroundProber.TryFindSafeGround` возвращал `true` с координатами
+  устаревшей точки `hazardRespawnLocation` — возрождение в другой комнате. Fallback удалён
+  (регрессия BUG-17 в самом пробере).
+- **BUG-B4**: `ReviveAtPartner` телепортировал героя по координатам напарника без проверки
+  сцены — застревание в стенах своей комнаты. Если напарник в другой сцене, возрождение
+  заменяется на респаун скамейки (ForceBenchRespawn).
+- **BUG-B5**: осколки масок/катушки шли через дедуп `_unlockedItems.Add("heartPieces:1")` —
+  повтор цикла улучшений блокировался, а приёмник запрещал уменьшение счётчика (`pieces > local`).
+  Введён `OnLocalCounterChanged` без unlock-дедупа (с обеих сторон), приём применяет счётчик
+  абсолютно.
+- **BUG-B6**: клон мерцал на чёрном экране загрузки — при хэше сцены 0 считалось «та же сцена».
+  Проверка стала строгой: `SceneNameHash != 0 && == localSceneHash`.
+- **BUG-B7**: удары клона пропускали ВСЕ trigger-коллайдеры — а hurtbox'ы врагов в Silksong
+  триггерные. Триггер теперь считается попаданием, если принадлежит `HealthManager`.
+- **BUG-B8**: след рывка не работал у локального игрока — `DashTrailController` искал
+  `tk2dSprite` через `GetComponent` на корне, а спрайт Хорнет живёт на дочернем объекте
+  аниматора. Теперь `GetComponentInChildren`.
+
+### Исправлено — Medium
+- **BUG-C1**: `BroadcastBenchCheckpoint` сериализовал в `stackalloc byte[128]` — длинные
+  имена сцен/маркеров роняли `EnsureCapacity` и прерывали синхронизацию точки респауна.
+  Буфер расширен до 512 байт (heap).
+- **BUG-C2**: `PacketValidator` пропускал `NaN`/`Infinity` (`Math.Abs(NaN) > limit` → false).
+  Добавлены явные проверки для всех позиций/скоростей.
+- **BUG-C3**: `OnDestroy` отключал только активный транспорт — Steam-сессия удерживала
+  UDP-сокет с портом 7777 до выхода из игры. Теперь отключаются оба.
+
+### Производительность
+- **BUG-P1**: `PaletteSwapController.LateUpdate` вызывал `ApplyPaletteSwap` каждый кадр
+  (геттер `ren.materials` аллоцирует managed-массивы и инстансирует материалы) — мгновенное
+  применение по флагу + повторное подтверждение раз в 30 кадров.
+- **BUG-P2**: `DiagnosticsOverlay.OnGUI` аллокировал 8 `new GUIStyle()` на каждый вызов
+  (2–4/сек на кадр) — стили кэшируются; цвет графиков применяется через `GUI.color`.
+- **BUG-P3**: все исходящие пакеты писались в `stackalloc` + `buffer.ToArray()` — двойная
+  аллокация на 20 Гц горячего пути. Буферы теперь heap-массивы, передаваемые напрямую.
+- **BUG-P4**: задержка интерполяции была зафиксирована на 50 мс — при WAN-пинге >80 мс
+  клон постоянно экстраполировался рывками. Теперь адаптивное окно
+  `SnapshotBuffer.ComputeAdaptiveDelay(RTT, jitter, tick)` с плавным сглаживанием
+  (50–300 мс).
+
+### Интерфейс
+- **BUG-U1**: при вводе первого символа поле адреса пересоздавалось как безымянный
+  `GUILayout.TextField` — фокус сбрасывался после каждого символа. Теперь единое
+  именованное поле с оверлей-плейсхолдером.
+- **BUG-U2**: к валидному коду комнаты без префикса `SK-` дописывался порт `:7777`,
+  ломая Base32-декодирование. Сначала вход пробуется как код комнаты
+  (`RoomCodeCodec.TryDecode`), порт дописывается только если это не код.
+
+### Технические детали
+- Сборка: 0 ошибок, 0 предупреждений (Debug + Release)
+- Тесты: 614/614 пройдено без изменений тестов
+- Канонизация кода комнаты в `Connect()` (регистр/дефисы больше не ломают HMAC)
+
+## [2.0.7] - 2026-10-27
+
+### Исправлено — Critical
+- **BUG-01**: `ReviveInvulnerabilityRoutine` использовала `Time.deltaTime` — при паузе игры
+  корутина замирала навсегда и герой оставался неуязвимым. Заменено на `Time.unscaledDeltaTime`
+  (как уже было сделано в `BroadcastLocalTransform`).
+- **BUG-02 / BUG-03**: `OnPeerConnected` и `OnPeerDisconnected` в `LiteNetLibTransport`
+  вызывались прямо под `_lock`. Хендлеры реентерабельно заходят в транспорт
+  (Send / Disconnect / TriggerTeamWipe → ExitSpectatorMode → Disconnect). Теперь все события
+  транспорта ставятся в очередь под локом и доставляются после его освобождения
+  (`DrainPendingEvents`), что также снимает реентрантную вложенность для `OnDataReceived`.
+- **BUG-15**: двойной вызов `PlayerDead` при team wipe — `TriggerTeamWipe` запускал корутину
+  `gm.PlayerDead(1.5f)` даже когда вызов шёл из Harmony-префикса `GameManager.PlayerDead`
+  (оригинал уже выполнялся). Добавлен флаг `_insidePlayerDeadHook`; префикс помечает вход
+  через `BeginPlayerDeadHook()/EndPlayerDeadHook()`.
+
+### Исправлено — High
+- **BUG-04**: `_isTeamWipeInProgress` (volatile bool) использовался как check-then-set —
+  окно TOCTOU-гонки. Заменено на атомарный `Interlocked.CompareExchange` по int-флагу.
+- **BUG-05**: `DeathLifecycleCoordinator.OnLocalPlayerDied` сбрасывал пост-скамеечный
+  страж (5 с) безусловно, до проверки легитимности смерти — устаревшие пакеты могли
+  проскочить фильтр. Сброс перенесён после проверки `TeamWipe`.
+- **BUG-06**: урон слэша удалённого клона считался по `PlayerData.instance.nailUpgrades`
+  локального игрока. Теперь используется `RemoteNeedleUpgradeLevel` из VitalsSync
+  (авторитетный уровень улучшения иглы удалённого игрока), локальные данные — только
+  fallback до первого пакета vitals.
+- **BUG-07**: хендлеры `OnPeerConnected` / `OnPeerDisconnected` / `OnDataReceived` срабатывали
+  и от неактивного транспорта (оба транспорта привязаны на старте). Добавлена проверка
+  `transport == ActiveTransport` — устаревшие события UDP/Steam больше не разрушают живую сессию.
+- **BUG-08**: удалён мёртвый флаг `CurrencyHooks.IsApplyingRemoteCurrency` (никогда не
+  читался, всегда false — misleading dead code).
+
+### Исправлено — Medium
+- **BUG-09**: в `CoopMenuUI` удалены мёртвые fallback-ветки `else if (_keybinds == null)`
+  для F10/F11 — `_keybinds` всегда инициализирован в Awake, ветки были недостижимы.
+  Единый путь через `KeybindManager.IsKeyDown`.
+- **BUG-10**: мутация общих закэшированных `GUIStyle` (fontSize/alignment) прямо в отрисовке
+  портила стили всех последующих элементов. Введены отдельные кэшированные производные стили
+  (`EnsureHudStyles`), общие стили больше не изменяются.
+- **BUG-11**: `VitalsSyncService.InitializeState` не сбрасывал `_remoteHealth/_remoteSilk/
+  _remoteMaxHealth/_remoteMaxSilk/HasRemoteData` — HUD показывал устаревшие значения прошлого
+  партнёра после переподключения. Теперь сбрасываются.
+- **BUG-12**: параметр `peer` в `BroadcastInitialInventory(NetworkPeerId peer)` никогда не
+  использовался — сигнатура упрощена до `BroadcastInitialInventory()`.
+- **BUG-13**: упрощена выборка старейшего ключа при дренировании переполненного
+  надёжного pending-буфера (энумератор вместо foreach+break).
+- **BUG-14**: `SteamP2PTransport` при недоступном Steam создавал `LocalPeerId` со значением 0 —
+  потенциальная коллизия ключей словаря клонов. Fallback теперь 1 + warning в лог.
+- **BUG-15** (см. Critical).
+
+### Исправлено — Low
+- **BUG-16**: удалён отладочный диагностический блок из `CoopMenuUI.Update()` (Debug.Log
+  при старте, проверка F12) — попал в продакшн при диагностике F11.
+- **BUG-17**: fallback `hazardRespawnLocation` при провале `GroundProber.TryFindSafeGround`
+  мог возродить игрока у устаревшей метки опасности в другой комнате. Теперь fallback —
+  позиция напарника (он стоит там живым — это заведомо безопасная точка).
+- **BUG-18**: `GUI.SetNextControlName("CoopAddrField")` вызывался ПОСЛЕ `GUI.TextField` —
+  контроль никогда не получал имя, placeholder не показывался. Перенесён до создания поля.
+- **BUG-19**: задокументирована привязка `SnapshotBuffer` к главному потоку (сегодня гонки
+  нет: и запись, и чтение идут через PollEvents из Unity Update; при переносе PollEvents в
+  фоновый поток потребуется блокировка).
+- **BUG-20**: `SceneTransitionPacket` теперь реально отправляется: новый Harmony-постфикс
+  `SceneTransitionHooks` на `GameManager.BeginSceneTransition` рассылает сигнал «ушёл со
+  сцены», приёмник мгновенно скрывает клон напарника и сбрасывает буфер снапшотов (раньше
+  клон оставался висеть на последней позиции на время загрузки сцены). Клон возвращается
+  автоматически по первому transform-пакету с совпавшим хэшем сцены.
+
+### Технические детали
+- Сборка: 0 ошибок, 0 предупреждений (Debug + Release)
+- Тесты: 614/614 пройдено без изменений тестов
+- Новый файл: `src/SilksongCoop.Mod/Hooks/SceneTransitionHooks.cs`
+
+## [2.0.6] - 2026-10-27
+
+### Изменено
+- **Реструктуризация кода (Фазы 1–2):**
+  - Добавлены `#region` блоки во все 26 файлов >200 строк (поля, свойства, Unity lifecycle, методы)
+  - Добавлена XML-документация ~285+ публичным API (классы, интерфейсы, методы)
+  - Исправлены 4 неуместных null-forgiving оператора (`!`)
+  - Стандартизировано логирование (единый паттерн `SilksongCoopPlugin.LogWarn`)
+
+## [2.0.5] - 2026-10-27
+
+### Исправлено
+- **Невидимый клон игрока 2**: `tk2dSprite` создавался через `AddComponent<>()`, что не создаёт рендерер в 2D Toolkit. Теперь используется `tk2dSprite.AddComponent(go, collection, spriteId)` — MeshFilter + MeshRenderer + меш создаются автоматически
+- **Игрок 2 не синий**: `PaletteSwapController` применяет HueShift к корректному рендереру tk2dSprite
+
+## [2.0.4] - 2026-10-27
+
+### Исправлено
+- **Жёлтое свечение клона**: удалён «голый» MeshRenderer/MeshFilter без меша, рендеривший неинициализированную геометрию
+- **Постоянно включённый RimLight**: `AdaptiveRimLight` теперь выключен по умолчанию, включается только во время рывка
+- **Sorting layer**: синхронизация через рендерер tk2dSprite вместо голого MeshRenderer
+
+## [2.0.3] - 2026-10-27
+
+### Добавлено
+- Диагностическое логирование F10/F11: определение работающей системы ввода (Legacy Input vs New Input System), одноразовая проверка Update()
+
+### Исправлено
+- **Spectator mode**: отключение коллайдеров при входе, восстановление при выходе; новый метод `ExitSpectatorMode()`
+- **Синхронизация валюты**: расчёт дельты от текущего количества вместо абсолютного значения (устранение десинка)
+
+## [2.0.2] - 2026-10-27
+
+### Изменено
+- Удалены отладочные `Debug.Log` из `CoopMenuUI`
+- Исправлена двойная отправка `OnPeerConnected` в `MockNetworkTransport.CreatePair()`
+- Улучшены комментарии packet ordering логики (семантика 10-секундного порога clock-wrap)
+
+## [2.0.1] - 2026-10-26
+
+### Исправлено
+- **DiagnosticsOverlay (F11)**: полностью переписан компонент отрисовки оверлея
+  - Устранена утечка памяти: `Texture2D` больше не создаётся каждый кадр (кэшируются статически)
+  - Исправлена невидимость оверлея: тёмный полупрозрачный фон корректно отрисовывается через `GUI.DrawTexture`
+  - Удалён `GUIUtility.RotateAroundPivot`, ломавший весь последующий GUI-рендер
+  - Добавлено сохранение/восстановление `GUI.matrix` и `GUI.color` в блоке `try/finally`
+  - Добавлены видимые границы, сетка и цветные метки осей
+  - Добавлена строка статистики сессии (длительность, пакеты in/out)
+- **KeybindManager**: устранён краш `InvalidOperationException` («Collection was modified») при итерации по словарю биндов — итерация по снимку списка
+
+### Известные проблемы
+- `NetworkDiagnostics.RecordPing()` не вызывается из транспорта — график ping остаётся пустым. Исправлено в v2.1.0 (см. ROADMAP).
+
+## [2.0.0] - 2026-10-26
+
+### Добавлено
+- **Система безопасности сетевых соединений:**
+  - Валидация пакетов с проверкой диапазонов значений полей
+  - Rate limiter для предотвращения DoS-атак (token bucket алгоритм)
+  - Challenge-response аутентификация для защиты от несанкционированного доступа
+  - Пометка устаревших 8-символьных кодов комнат как небезопасных
+
+- **Панель настроек в игре:**
+  - Настраиваемые горячие клавиши (F9, F10, F11)
+  - Пресеты качества (Low/Medium/High/Custom)
+  - Сохранение настроек через BepInEx конфигурацию
+
+- **Расширенная диагностика:**
+  - Оверлей диагностики с графиками в реальном времени (F11)
+  - 60-секундная история метрик (ping, packet loss, bandwidth)
+  - Экспорт диагностических данных в файл
+  - Визуализация качества соединения
+
+- **Автоматизированное интеграционное тестирование:**
+  - Нагрузочный тест: 1000 пакетов/сек в течение 60 секунд
+  - Хаос-тесты с потерей пакетов 5-30%
+  - Тесты стабильности при быстром переподключении
+  - Тесты на утечки памяти при длительной работе
+
+### Изменено
+- **Архитектура:**
+  - Декомпозиция SilksongCoopPlugin (god object) на специализированные сервисы
+  - Замена статических глобальных переменных на скоуп-контекст (RemoteApplyScope)
+  - Устранение всех предупреждений nullable-reference (CS8602)
+
+- **Сетевой слой:**
+  - Устранение реентерабельности блокировок в LiteNetLibTransport
+  - Улучшение надежности транспорта
+  - Интеграция валидации пакетов в процесс обработки
+
+- **Пользовательский интерфейс:**
+  - Интеграция KeybindManager и QualityPresetManager в CoopMenuUI
+  - Расширение NetworkDiagnostics для хранения исторических данных
+  - Добавление DiagnosticsOverlay для визуализации метрик
+
+### Безопасность
+- Защита от подделки пакетов с помощью HMAC-SHA256
+- Ограничение скорости отправки пакетов (предотвращение флуда)
+- Валидация всех входящих данных перед обработкой
+- Отключение устаревших методов кодирования комнат (8 символов)
+
+### Тестирование
+- Добавлено 4 новых интеграционных теста
+- Общее количество тестов увеличено с 603 до 607
+- Все тесты проходят успешно (100% pass rate)
+- Время выполнения тестов: ~3.9 секунды
+
+### Технические детали
+- Сборка: 0 ошибок, 0 предупреждений
+- Добавлены новые модули:
+  - `ConnectionAuthenticator.cs`
+  - `RateLimiter.cs`
+  - `PacketValidator.cs`
+  - `KeybindManager.cs`
+  - `QualityPresetManager.cs`
+  - `DiagnosticsOverlay.cs`
+  - `IntegrationTests.cs`
+
+## [1.0.0] - 2026-10-26
+
+### Добавлено
+- Первый релиз Silksong Co-op Mod
+- Steam P2P matchmaking интеграция
+- LiteNetLib UDP fallback подключение
+- Синхронизация положения в реальном времени с интерполяцией сплайнами Эрмита
+- Визуальное отличие Игрока 2 (лазурно-синее платье)
+- Система общей прокачки (макс. HP, шёлк, улучшения иглы)
+- Кооперативная смерть и механика возрождения
+- Синхронизация экипировки и открытия предметов
+- Внутриигровой интерфейс меню кооператива (F10)
+
+- 603 automated tests (100% pass rate)
+
+---
+
+## Legenda
+
+- `Добавлено` - новые функции
+- `Изменено` - изменения в существующем функционале
+- `Устарело` - функции, которые будут удалены в будущих версиях
+- `Удалено` - удаленный функционал
+- `Исправлено` - исправления ошибок
+- `Безопасность` - изменения, связанные с безопасностью
+
+

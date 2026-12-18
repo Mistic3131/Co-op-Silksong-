@@ -1,0 +1,286 @@
+================================================================================
+SILKSONG CO-OP MOD - PROJECT AUDIT: ERRORS AND ISSUES
+================================================================================
+Audited tree : D:\antigravity\silksong_coop_mod
+Git HEAD     : dac3359cc92ff1759f3a20bf4877e963385da7ed (refs/heads/codex/coop-sol)
+Graphify     : graphify-out/graph.json (fresh, built from commit dac3359c)
+Method       : Graphify navigation (god nodes, communities, surprising connections)
+               + static read of security-critical and hottest source files.
+Scope        : Static/read-only audit. Shell execution was blocked by a Windows
+               ACL provisioning failure on the workspace root, so git log and
+               dotnet build/test could not be run. No dynamic verification.
+Project      : Hollow Knight: Silksong two-player co-op mod (C#, .NET,
+               netstandard2.1 Core + Mod, net8.0 tests/tools, BepInEx 5.4.21 +
+               HarmonyX 2.9.0).
+================================================================================
+
+
+SEVERITY LEGEND
+--------------------------------------------------------------------------------
+P0 CRITICAL  Release-gating; blocks a safe publish.
+P1 HIGH      Significant security or correctness risk; should be addressed.
+P2 MODERATE  Robustness / maintainability / design debt.
+P3 MINOR     Cosmetic, documentary, or consistency issues.
+
+Summary: no obvious remotely-exploitable defect was found in a static read. The
+issues below are ordered by real-world impact on release safety and maintenance.
+
+
+================================================================================
+[P0 - CRITICAL]
+================================================================================
+
+ISSUE 1 - Live multi-client verification for v4.0.4-beta.1 is incomplete
+--------------------------------------------------------------------------------
+The current protocol (v15) has NOT been validated in a live two-client game.
+The verification table in README.md (line ~34) and CHANGELOG.md (line ~14)
+both state that "Live Steam P2P, LAN/VPN, scene, save and installation matrix"
+is pending for v4.0.4-beta.1.
+
+Why it matters:
+  - v15 changes the save-sharing model: currency, inventory and quest flags are
+    now OFF by default, and a save-backup acknowledgment was added.
+  - The only evidence is a headless Linux preflight against Steam build 22479045.
+  - For a mod whose core value is "two players can change each other's saves",
+    untested live save/scene/transport behavior is the single largest gating risk.
+
+Location:
+  README.md    verified-layers table, row "Live Steam P2P, LAN/VPN, scene, save
+               and installation matrix".
+  CHANGELOG.md [4.0.4-beta.1] - "Live Steam P2P, LAN/VPN and the full in-game
+               matrix remain pending."
+
+Recommendation:
+  Run and record the full manual matrix (Steam P2P, direct UDP over LAN/VPN, scene
+  transitions, revive/death, save sharing on and off, fresh install + upgrade)
+  before promoting v4.0.4-beta.1 to stable.
+
+
+================================================================================
+[P1 - HIGH]
+================================================================================
+
+ISSUE 2 - Legacy unauthenticated connection paths remain reachable
+--------------------------------------------------------------------------------
+Raw UDP IP entry, legacy address-only room codes, and the deprecated 8-character
+room code still allow connections without cryptographic peer authentication.
+
+Why it matters:
+  - SECURITY.md (Transport Security) documents that raw IP / legacy address-only
+    codes "lack cryptographic peer authentication" and are vulnerable to a peer
+    holding the address.
+  - RoomCodeCodec.IsDeprecatedCode documents that 8-character codes use only a
+    2-bit CRC and are "vulnerable to tampering".
+  - The join field and connection history can still target these legacy hosts.
+  - A MITM or impersonator on that path can drive gameplay and any shared save
+    categories.
+
+Status:
+  This is documented as a deliberate trust-boundary decision, not an accidental
+  defect, but the code tolerates the path rather than hard-blocking it.
+
+Location:
+  SECURITY.md        "Transport Security" section; "Known Limitations (By Design)".
+  src/SilksongCoop.Core/Networking/RoomCodeCodec.cs  around IsDeprecatedCode().
+
+Recommendation:
+  Surface a prominent, non-dismissable warning (or require an explicit opt-in)
+  when a session or target lacks authenticated room-code binding; consider
+  disabling legacy address-only join by default.
+
+
+================================================================================
+[P2 - MODERATE]
+================================================================================
+
+ISSUE 3 - Pervasive broad "catch (Exception)" swallows errors (165 sites)
+--------------------------------------------------------------------------------
+catch (Exception ex) appears in roughly 30 files, including core state services
+where a swallowed exception can leave two peers silently desynchronized.
+
+Representative locations:
+  src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.cs  (~139)
+  src/SilksongCoop.Mod/Coordinators/IncomingPacketRouter.cs            (~142)
+  src/SilksongCoop.Mod/Coordinators/PeerHandshakeCoordinator.cs        (~623)
+  src/SilksongCoop.Mod/Clones/RemotePlayerController.cs                (~571)
+  src/SilksongCoop.Mod/Clones/RemoteHornetSpawner.cs                   (13 sites)
+  src/SilksongCoop.Core/State/InventorySyncService.cs                 (~236)
+  src/SilksongCoop.Core/State/VitalsSyncService.cs                     (~447)
+  src/SilksongCoop.Core/State/DeathLifecycleCoordinator.cs             (~305)
+  src/SilksongCoop.Core/Networking/LiteNetLibTransport*.cs             (multiple)
+  All Harmony hooks under src/SilksongCoop.Mod/Hooks/.
+
+Why it matters:
+  Broad catch is defensible around Unity reflection (a hook must not crash the
+  game), but in pure state code it converts programming errors into silent
+  warnings and can leave half-applied inventory/vitals/death state.
+
+Recommendation:
+  Narrow catches to the expected exceptions (UnityException, ReflectionTypeLoad,
+  SocketException, etc.) in Core services; keep the defensive umbrella only at
+  the Unity/Harmony boundary.
+
+ISSUE 4 - Blocking socket polling and sync-over-async on the Unity main thread
+--------------------------------------------------------------------------------
+The transport polls sockets inside PollEvents(), which runs on the Unity main
+thread, and endpoint resolution blocks with GetAwaiter().GetResult().
+
+Location:
+  src/SilksongCoop.Mod/Services/SessionService.cs            (line ~182)
+  src/SilksongCoop.Core/Networking/LiteNetLibTransport.cs     (line ~513)
+
+Why it matters:
+  Blocking the frame thread on DNS/socket I/O causes frame hitches and is a
+  deadlock hazard if a SynchronizationContext is ever introduced. The code
+  comment in RemotePlayerController ("both run on the Unity main thread ... no
+  synchronization is required today") documents how fragile this is.
+
+Recommendation:
+  Move resolution off the frame thread (Task + continuation, or a resolver
+  thread), and audit the receive loop for any unbounded blocking.
+
+ISSUE 5 - God classes and low cohesion
+--------------------------------------------------------------------------------
+Several files exceed 1,000 lines, and the graph's cohesion scores flag weak,
+over-broad modules.
+
+Largest files:
+  src/SilksongCoop.Mod/State/EnemySyncController.cs        (~1,570 lines)
+  src/SilksongCoop.Mod/Networking/SteamP2PTransport.cs     (~1,270 lines)
+  src/SilksongCoop.Mod/SilksongCoopPlugin.cs               (1,257 + 4 partials)
+  src/SilksongCoop.Mod/UI/CoopMenuUI.cs                    (~955 + 2 partials)
+  src/SilksongCoop.Core/Networking/LiteNetLibTransport.cs  (~880 + 2 partials)
+  src/SilksongCoop.Core/State/InventorySyncService.cs      (~812)
+  src/SilksongCoop.Core/State/DeathLifecycleCoordinator.cs (~661 + 2 partials)
+  src/SilksongCoop.Mod/Services/QuestStateSyncManager.cs   (~649)
+
+Graph signals:
+  Community "InventorySyncService" cohesion 0.04; localization "Fact" 0.02.
+  God nodes: NetworkPeerId (676 edges), SilksongCoopPlugin (162 edges).
+
+Recommendation:
+  Extract focused collaborators from InventorySyncService / EnemySyncController,
+  split the plugin into feature services, and reduce the NetworkPeerId hub.
+
+ISSUE 6 - source_files/ is a divergent second copy of the entire tree
+--------------------------------------------------------------------------------
+.gitignore labels source_files/ "Untracked backup / historical tree", but it is
+a full parallel source tree (~262 .cs files, its own .sln, .csproj, README,
+docs) that has drifted from the canonical root tree.
+
+Why it matters:
+  It is gitignored (so it will not be committed), but it is a real footgun:
+  a contributor or agent can edit the wrong tree, and it may retain deleted or
+  stale code.
+
+Location:
+  .gitignore  last section ("Untracked backup / historical tree"),
+  source_files/.
+
+Recommendation:
+  Delete it or archive it outside the working tree so only the canonical tree
+  is visible.
+
+ISSUE 7 - Unverified runtime / visual behavior (TODO.md checklist)
+--------------------------------------------------------------------------------
+TODO.md lists 14 unchecked items covering behavior that cannot be verified
+statically and has not been confirmed in game.
+
+Selected items:
+  - Remote clone geometry / cloned hierarchy composition.
+  - Dash-trail light fade threshold and light scope/leak.
+  - Palette-swap material ownership: repeated connects can grow material counts.
+  - Safe-ground geometry for slopes, one-way and moving platforms.
+  - Prop identity keyed on name + sibling index (rename/reparent risk).
+  - Scene-traversal cost and item-cache TTL.
+
+Note:
+  At least one item (ground-probe ray/overlap buffer saturation) is already
+  implemented: UnityGroundProber already grows its buffers and fails safe
+  (MaxRayBufferSize / MaxOverlapBufferSize). This confirms TODO.md is partly
+  stale, but the remaining visual/runtime items are still genuinely unverified.
+
+Location:
+  TODO.md
+  src/SilksongCoop.Mod/Revive/UnityGroundProber.cs
+
+Recommendation:
+  Verify in-game and tick off or rewrite TODO.md; track remaining items in the
+  issue tracker instead of a drifting checklist.
+
+
+================================================================================
+[P3 - MINOR]
+================================================================================
+
+ISSUE 8 - TODO.md is stale
+--------------------------------------------------------------------------------
+Items remain unchecked that are already implemented (e.g. ground-prober buffer
+growth, marked "Defect 10/11" in code). File dated 2026-11-14.
+
+ISSUE 9 - Bilingual CHANGELOG
+--------------------------------------------------------------------------------
+CHANGELOG.md switches from English (v4.x) to Russian (from v3.3.9 downward)
+without a section marker, and the "Unreleased" section is thin.
+
+ISSUE 10 - Inconsistent logging
+--------------------------------------------------------------------------------
+KeybindManager uses Unity Debug.Log in reflection fallbacks instead of the
+project's CoopLog / ICoopLogger, bypassing log levels and redaction.
+
+Location:
+  src/SilksongCoop.Mod/Settings/KeybindManager.cs  (~lines 115-225)
+
+ISSUE 11 - Version-string ambiguity between beta and dev builds
+--------------------------------------------------------------------------------
+PluginVersion is the bare string "4.0.4" for both the v4.0.4-beta.1 prerelease
+and the in-development 4.0.4. README states Steam compares the mod version, so
+a beta client and a dev client can present the same version and weaken the
+client-version safety check.
+
+Location:
+  src/SilksongCoop.Mod/SilksongCoopPlugin.cs  (PluginVersion, ~line 49)
+
+ISSUE 12 - Stale live config in the built installer
+--------------------------------------------------------------------------------
+final/BepInEx/config/com.silksong.coop.cfg is an older-format config missing the
+[SaveSharing], [Keybinds] and [UI] sections present in assets/com.silksong.coop.cfg.
+final/ is gitignored, so this only affects local packaging, but it can mislead.
+
+Location:
+  final/BepInEx/config/com.silksong.coop.cfg
+  assets/com.silksong.coop.cfg
+
+
+================================================================================
+WHAT IS SOLID (context for the ranking)
+================================================================================
+- Wire security: HMAC-SHA256 challenge-response with an 80-bit secret,
+  constant-time comparison, RandomNumberGenerator, domain-separated session
+  keys, MAC verification before rate-limit token spend, and sender validation
+  before the rate limiter
+  (src/SilksongCoop.Core/Networking/LiteNetLibTransport.Receive.cs).
+- Input validation: NaN/Infinity and range checks on every packet type
+  (src/SilksongCoop.Core/Protocol/PacketValidator.cs).
+- Serialization: bounds-checked, zero-allocation read/write
+  (src/SilksongCoop.Core/Protocol/PacketReader.cs, PacketWriter.cs).
+- CI: locked-mode restore, pinned action SHAs, TreatWarningsAsErrors,
+  validated secret game-assembly directory, no secrets in logs
+  (.github/workflows/ci.yml).
+- No import cycles (Graphify), and no TODO/FIXME/NotImplementedException
+  litter in src/.
+
+
+================================================================================
+AUDIT LIMITATIONS
+================================================================================
+- Static read only. The shell (pwsh) was blocked by a Windows ACL provisioning
+  failure on the workspace root, so git history and dotnet build/test
+  (including the claimed 1,916 xUnit tests) could not be re-run.
+- Graphify graph was used for navigation and is current at commit dac3359c.
+- No live game client was exercised.
+
+
+===============================================================================
+END OF AUDIT
+===============================================================================

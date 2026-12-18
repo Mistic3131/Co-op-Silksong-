@@ -1,0 +1,49 @@
+Silksong Co-op Mod v__VERSION__ - manual installation
+=====================================================
+
+The full Windows ZIP includes BepInEx. For the plugin-only ZIP, install
+BepInEx 5.4.x (Mono x64) for your platform before copying the plugin.
+
+Install
+-------
+1. Extract the archive into the game root. With the full Windows ZIP,
+   keep winhttp.dll and doorstop_config.ini next to the game executable.
+   Result: <game>/BepInEx/plugins/SilksongCoop/SilksongCoop.Mod.dll
+                                              /SilksongCoop.Core.dll
+                                              /SilksongCoop.Mod.pdb
+                                              /SilksongCoop.Core.pdb
+                                              /com.silksong.coop.cfg.example
+
+2. Configuration:
+   BepInEx automatically generates <game>/BepInEx/config/com.silksong.coop.cfg
+   on first launch with default values.
+   Existing user configurations are preserved across updates and will not be overwritten.
+   An example reference template is provided at:
+   <game>/BepInEx/plugins/SilksongCoop/com.silksong.coop.cfg.example
+
+3. Launch the game. Verify BepInEx/LogOutput.log contains:
+   "Initializing Silksong Co-op Multiplayer v__VERSION__..."
+
+Linux / macOS
+-------------
+Install BepInEx 5.4.21 for Unix, then follow steps 1-3 above.
+Steam paths:
+  Linux: ~/.local/share/Steam/steamapps/common/Hollow Knight Silksong
+  macOS: ~/Library/Application Support/Steam/steamapps/common/Hollow Knight Silksong
+
+The full "SilksongCoop_v__VERSION__.zip" bundles the BepInEx 5.4.21 x64
+loader for WINDOWS only. Do not use it as a loader on Linux/macOS; use this
+plugin-only archive with the Unix BepInEx package instead.
+
+Update or roll back
+-------------------
+Close the game on every client. Make a separate copy of the active save and
+BepInEx/config/com.silksong.coop.cfg. Move the old SilksongCoop plugin folder
+outside BepInEx/plugins. Check that the plugins tree contains no loose copies of
+SilksongCoop.Mod.dll or SilksongCoop.Core.dll from older installs. Install both
+DLLs from the new archive together. Use the plugin-only ZIP if BepInEx is
+already installed. Verify the startup version in BepInEx/LogOutput.log.
+
+Choose the same mod release and game build for every client. The release page
+labels beta builds as prereleases. When rolling back, reinstall the previous
+release on each client and restore its save backup if needed.

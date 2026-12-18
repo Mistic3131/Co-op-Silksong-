@@ -1,0 +1,226 @@
+================================================================================
+SILKSONG CO-OP MOD - AUDIT REMEDIATION RECORD
+================================================================================
+Source audit : AUDIT_ISSUES.txt (12 issues, P0 critical -> P3 minor)
+Date         : 2026-12-10
+Workspace    : D:\antigravity\silksong_coop_mod
+Git HEAD     : dac3359cc92ff1759f3a20bf4877e963385da7ed (working tree has
+               pre-existing uncommitted changes, which were left intact)
+Toolchain    : .NET SDK 10.0.401; Silksong is NOT installed on this machine, so
+               only the headless solution (Core + tests + tools) can be
+               compiled. The Mod project needs proprietary game assemblies.
+
+Scope note
+----------
+This record covers the 12 issues raised in AUDIT_ISSUES.txt. A separate,
+pre-existing audit (docs/audit-2026-12-08.md, 22 items) was discovered during
+this pass and is NOT part of this remediation; it is listed under "Out of scope".
+
+Status legend
+-------------
+FIXED            Concrete change made and verified where possible.
+DEFERRED         Requires a design/product decision or live game testing; no
+                 blind code change was made. Reason recorded below.
+RETAINED         Deliberately not changed; reason recorded below.
+NOT-CODE-FIXABLE Requires two running game clients; cannot be fixed statically.
+
+Summary
+-------
+  FIXED              4 changes covering 5 issue numbers:
+                       #7/#8 (TODO.md, same defect listed twice), #9 (CHANGELOG),
+                       #10 (KeybindManager), #12 (installer config)
+  DEFERRED           5 issues: #2, #3, #4, #5, #11
+  RETAINED           1 issue:  #6
+  NOT-CODE-FIXABLE   1 issue:  #1
+  Total              12 issue numbers (#7 and #8 are the same TODO defect)
+
+Verification
+------------
+  Baseline headless build   : 0 errors, 0 warnings
+  Post-change headless build: 0 errors, 0 warnings   [PASS]
+  xUnit suite               : 1917 passed, 0 failed, 0 skipped (26 s)   [PASS]
+  Mod project / full build  : NOT run (game assemblies absent on this machine)
+
+
+================================================================================
+FIXED
+================================================================================
+
+[#7 + #8] Stale TODO.md
+--------------------------------------------------------------------------------
+Problem : TODO.md carried a 2026-11-14 checklist whose items were partly
+          already implemented (e.g. ground-prober buffer saturation), so it
+          misreported outstanding work and described old rim-light thresholds.
+Fix     : Rewrote TODO.md. Split into "Resolved in code" (with the exact
+          current behavior and file) and "Needs in-game verification" (only
+          genuinely unprovable-from-source items, each with a reproducible
+          scenario + acceptance criterion).
+Files   : TODO.md
+Status  : DONE. The two code-side items are marked resolved:
+            - rim-light fade now reaches 0f and deactivates (DashTrailController)
+            - dash-trail pool budget is preset-driven (DashTrailController)
+            - ground-probe buffers grow and fail safe (UnityGroundProber)
+            - palette cache invalidates on child changes (PaletteSwapController)
+          Open items left: clone geometry/sorting, rim-light scope, palette
+          allocation under reconnect, safe-ground geometry, prop identity,
+          item spawn/despawn, scene-traversal cost, in-game probe.
+
+[#9] Bilingual CHANGELOG had no boundary marker
+--------------------------------------------------------------------------------
+Problem : CHANGELOG.md switched from English (4.x) to Russian (from 3.3.9) with
+          no header, so readers could not tell where the language changed.
+Fix     : Inserted a horizontal rule and a bilingual section header
+          "Older history (pre-4.0.0) / История до 4.0.0" before the Russian
+          entries, with a one-line explanation that they are preserved
+          untranslated.
+Files   : CHANGELOG.md
+Status  : DONE.
+
+[#10] KeybindManager logged through Unity Debug.Log instead of CoopLog
+--------------------------------------------------------------------------------
+Problem : KeybindManager wrote reflection/input diagnostics to UnityEngine
+          Debug.Log, bypassing the project's CoopLog / ICoopLogger pipeline
+          (levels + redaction).
+Fix     : Added "using SilksongCoop.Core;" and replaced all 5 Debug.Log(...)
+          calls with CoopLog.Info(...). The messages and log-once guards are
+          unchanged; only the sink moved to the plugin logger.
+Files   : src/SilksongCoop.Mod/Settings/KeybindManager.cs
+Status  : DONE (static). NOTE: the Mod project cannot be compiled here because
+          the game assemblies are absent, so this change is not
+          compiler-verified on this machine. It is a mechanical, type-safe
+          substitution (CoopLog.Info is public static in SilksongCoop.Core,
+          which the Mod project already references).
+
+[#12] Stale live config in the built installer
+--------------------------------------------------------------------------------
+Problem : final/BepInEx/config/com.silksong.coop.cfg was an older 6-section
+          format missing [SaveSharing], [Keybinds], [UI] and [Quality], so a
+          manual repack could ship stale defaults.
+Fix     : Replaced it with the current template (assets/com.silksong.coop.cfg),
+          which carries the full default configuration.
+Files   : final/BepInEx/config/com.silksong.coop.cfg   (final/ is gitignored)
+Status  : DONE. Proper long-term fix remains regenerating the package with
+          scripts/package-release.ps1 rather than hand-editing the artifact.
+
+
+================================================================================
+DEFERRED
+================================================================================
+
+[#2] Legacy unauthenticated connection paths remain reachable
+--------------------------------------------------------------------------------
+Why not fixed : This is a product/trust decision, not a defect with a single
+                correct patch. SECURITY.md already discloses it and the menu
+                already warns. Closing it needs a separate explicit
+                "compatibility mode" choice in the join UI (Mod project, not
+                compilable here) plus review of the legacy 8-char code path.
+Recommendation: Add a distinct, non-default opt-in for raw-IP / legacy codes and
+                hard-warn when the chosen target has no room-code secret.
+
+[#3] Pervasive broad catch (Exception) - 165 sites
+--------------------------------------------------------------------------------
+Why not fixed : A blanket narrowing would change error behavior across the
+                whole mod and cannot be compiled or tested here (Mod project
+                needs the game). Blind edits to 165 catch blocks risk turning
+                swallowed hook errors into crashes in-game.
+Recommendation: Narrow in pure-Core state services first (InventorySyncService,
+                VitalsSyncService, DeathLifecycleCoordinator), keeping the
+                defensive umbrella only at the Unity/Harmony boundary. Do it
+                per-file with the existing test suite as the gate.
+
+[#4] Blocking socket polling / sync-over-async on the Unity main thread
+--------------------------------------------------------------------------------
+Why not fixed : Converting SessionService and LiteNetLibTransport endpoint
+                resolution to async changes method signatures and call sites
+                across Core and Mod; without a compilable Mod project this
+                would be an unverified multi-file rewrite.
+Recommendation: Move endpoint resolution off the frame thread and audit the
+                receive loop for unbounded blocking; verify with the UDP
+                loopback/soak tests plus a live client.
+
+[#5] God classes / low cohesion
+--------------------------------------------------------------------------------
+Why not fixed : Modular refactors are not a point fix and would not be
+                verifiable without the game assemblies; the graph cohesion
+                scores are a planning signal, not a defect.
+Recommendation: Extract focused collaborators from InventorySyncService and
+                EnemySyncController, split the plugin into feature services, and
+                reduce the NetworkPeerId hub. Track separately.
+
+[#11] PluginVersion "4.0.4" is shared by the beta and the dev tree
+--------------------------------------------------------------------------------
+Why not fixed : Changing PluginVersion alters the release identity and could
+                break the publish/verify scripts that compare the numeric
+                version. This is a release-process decision (candidate
+                identifier), not a safe local edit.
+Recommendation: Introduce a distinct candidate identifier (suffix or separate
+                ProductVersion) for dirty/working-tree builds.
+
+
+================================================================================
+RETAINED
+================================================================================
+
+[#6] source_files/ divergent second copy of the tree
+--------------------------------------------------------------------------------
+Decision : NOT deleted. It is explicitly labelled ".gitignore: Untracked
+           backup / historical tree" and appears to be a deliberate local
+           backup. Deleting it is irreversible data loss, and it does not
+           pollute git (already ignored). Deleting or archiving it is a
+           maintainer action, not something to do automatically.
+Impact   : None for version control; only a local footgun for editors/agents
+           that might open the wrong tree.
+Recommendation: Move it outside the workspace or delete it after confirming no
+                unique work exists only there.
+
+
+================================================================================
+NOT-CODE-FIXABLE
+================================================================================
+
+[#1] Live multi-client verification for v4.0.4-beta.1 (P0)
+--------------------------------------------------------------------------------
+Requires two running Silksong clients (Steam P2P, LAN/VPN, scene transitions,
+save sharing on/off, fresh install + upgrade) and a game build. Cannot be done
+statically and is unaffected by the edits above. Remains the release gate.
+
+
+================================================================================
+OUT OF SCOPE (not one of the 12)
+================================================================================
+- docs/audit-2026-12-08.md (22 findings) was found already present and untracked.
+  It contains additional P1/P2/P3 items (fragment merge, NAT room-code address,
+  Steam session isolation, etc.). Those were NOT changed in this pass.
+- Suggested hardening (from that parallel audit) that was also not applied:
+  add a global.json to pin the SDK line (CI uses 8.0.x, local machine has
+  10.0.401). Safe to add later; kept out of this change set to stay scoped.
+
+
+================================================================================
+CHANGE SET
+================================================================================
+  M  TODO.md                                            (rewritten)
+  M  CHANGELOG.md                                       (language boundary)
+  M  src/SilksongCoop.Mod/Settings/KeybindManager.cs    (CoopLog)
+  M  final/BepInEx/config/com.silksong.coop.cfg         (current template; gitignored)
+
+  Pre-existing uncommitted changes (NOT touched by this pass):
+    README.md, README.ru.md, SECURITY.md,
+    docs/game-compatibility.md, docs/release-checklist.md, docs/translating.md,
+    src/SilksongCoop.Core/Localization/Strings.ru.xml,
+    src/SilksongCoop.Mod/Coordinators/ReviveLifecycleCoordinator.cs,
+    src/SilksongCoop.Mod/UI/CoopMenuUI.Tabs.cs,
+    tests/SilksongCoop.Tests/Localization/LocTests.cs,
+    tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj,
+    tests/SilksongCoop.Tests/packages.lock.json
+
+Test result
+-----------
+SilksongCoop.Tests (net8.0):
+  passed 1917, failed 0, skipped 0, total 1917, duration 26 s.
+  command : dotnet test tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj -c Release
+  exit code: 0   [PASS]
+
+===============================================================================
+END OF RECORD
+===============================================================================
