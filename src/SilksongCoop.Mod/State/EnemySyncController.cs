@@ -306,6 +306,7 @@ namespace SilksongCoop.Mod.State
 
             _pendingPersistentStates.Clear();
             _pendingPersistentOrder.Clear();
+            _pendingDoneFsm.Clear();
             _pendingWorldEvents.Clear();
             _pendingWorldEventOrder.Clear();
             _pendingWorldAttempts.Clear();
@@ -376,6 +377,7 @@ namespace SilksongCoop.Mod.State
             _persistentLastValue.Clear();
             _pendingPersistentStates.Clear();
             _pendingPersistentOrder.Clear();
+            _pendingDoneFsm.Clear();
             _pendingWorldEvents.Clear();
             _pendingWorldEventOrder.Clear();
             _pendingWorldAttempts.Clear();
@@ -420,6 +422,7 @@ namespace SilksongCoop.Mod.State
             // Poll even while solo: a change made before connecting is stored in the
             // persistent replay cache and sent to the partner on join.
             PollPersistentStateChanges();
+            PumpPendingDoneFsms();
 
             if (_plugin?.SessionState?.IsConnected != true) return;
 

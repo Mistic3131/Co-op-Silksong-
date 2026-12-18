@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.18 (local build) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
 | 4.1.17 (published) | coopfix35 | 18.12 | ability sync hook fix (`TeamCherry.SharedUtils.VariableExtensions.SetVariable` is the setter the FSM actually calls — `hasBrolly` from the guest now reaches the host) + ability polling; boss wait near the arena (`NearBoss` radius 22 for the 7 Room bosses); wave arenas (guest starts via host sync, no double `StartBattle`, wave follow, wave mobs are not treated as bosses); levers: scripted `SetActivatedInert`/`JoinedLevers` states + persistent lever replay; paid bell benches synced via `PersistentState`; bug-hunt fixes (shop tool loadout, spectator state after leaving save, wallet cocoon replica, `GateClosed` repeatable, Rebind scene hash/scene filter/restore, revive locks, cutscene pending state, bench checkpoint relay) |
 | 4.1.16 (published) | coopfix34 | 18.12 | fixes after the 4.1.15 live test: Rebind cocoon — host Down carries cocoon X/Y + window (guest sees the host's cocoon), freed hero restored with ≥1 mask + 1.5 s grace, stale Down right after Freed ignored, all hero lock states cleared; lever sync built on the game's own `Lever.Hit`/`Execute` (doesNotActivate/trapdoor levers broadcast, one-shot pulses transient, `Lever_tk2d`/`BridgeLever`); guest keeps its own save slot and saves once after the session ends (guest save guard removed) |
 | 4.1.15 (unreleased) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
@@ -39,6 +40,43 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.18 / coopfix36 (18.12.2026, local build)
+
+Arrival rules for persistent world values ported from
+[Silkbound](https://github.com/Dahshan228/silkbound) (`PersistentApply`, `LeverHit`): an
+arriving `PersistentState` value for an object that is already live in the current room now
+plays the object's own animation/sequence where loading the value jumped to its end state.
+Build 0 warnings / 0 errors, xUnit 2486/2486, BindingCheck 61/7, exe checks
+54 / 8/8 / 33/33 / 50. Protocol v15 (no new packets). Not pushed to GitHub (local build).
+
+- **An arriving lever's "on" value plays the lever's own hit** (`LeverArrival.Hit`): for a
+  `Lever_tk2d` / `Lever` that is still off here, the receiver replays the lever's hit path
+  (sound, animation, camera shake, delayed gates via `Execute`) instead of the load path
+  (`OnSetSaveState`), which switched the lever on at once and jumped its connected gates
+  open with none of the opening sequence. A lever that is already on here only has its
+  saved value persisted. Covers persistent replay on join and the generic `PersistentState`
+  sync (previously only the `LeverActivated` world event replayed the hit).
+- **A gate is left to its own lever** (`LeftToItsLever`): an arriving "open" value for a
+  gate (`UnlockablePropBase`) that a live, already activated lever of this room references
+  in `connectedGates` / `unlockables` / `fsmGates` is skipped — that lever's own delayed
+  sequence opens the gate, so the gate no longer jumps open ahead of the animation.
+- **A live `StateChangeSequence` plays its states forward** (`ForSequence`): when an
+  arriving int is ahead of the live sequence's current state, the mod calls the game's own
+  non-returning `SetState(int)` so the OnEnter events run as the acting player's game ran
+  them (bell shrine etc.) and saves the value; states at or behind the current value are
+  ignored. The load path (`OnSetSaveState` → returning states / `CheckCompleteBool` jump to
+  the last state) remains only for a sequence that is not live in this room.
+- **A saved object whose FSM checks `Activated` once as the room loads is sent along its
+  done event** (`DoneState`): after an arriving "done" bool (for example a moss berry taken
+  by the partner) the FSM of the object is checked once, one second later; if it is still
+  waiting in the not-done state of the `BoolTest` / `FINISHED` pair, it is moved (through
+  `CutsceneFollower.SetStateSafe`) to the state the check's true event leads to. A FSM busy
+  with the local player's own interaction does not match and plays out on its own; enemies
+  (`HealthManager`) stay with enemy sync.
+- Pure rules live in `SilksongCoop.Core.Progression.PersistentArrivalPolicy` (20 xUnit
+  cases in `PersistentArrivalPolicyTests`), wired into
+  `EnemySyncController.TryApplyPersistentState` and `PumpPendingDoneFsms` in the update loop.
 
 ## 4.1.17 / coopfix35 (18.12.2026, published)
 

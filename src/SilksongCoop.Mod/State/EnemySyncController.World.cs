@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 using SilksongCoop.Core.Networking;
+using SilksongCoop.Core.Progression;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
 using SilksongCoop.Core.State;
@@ -2287,6 +2288,25 @@ namespace SilksongCoop.Mod.State
                         return true;
                     }
 
+                    // A live lever whose "on" value arrives from the partner plays its own hit
+                    // (sound, animation, delayed gates) instead of the load path, which jumps
+                    // its gates open with none of the opening sequence (Silkbound
+                    // PersistentApply.ForLever / LeverHit.Play).
+                    if (value && TryApplyArrivedLeverValue(item))
+                    {
+                        RememberPersistentValue(packet.ItemKey, packet.ValueType, packet.Value);
+                        return true;
+                    }
+
+                    // A gate whose own lever is already on here keeps that lever's delayed
+                    // opening sequence: loading the gate value would open it early with no
+                    // animation (Silkbound PersistentApply.LeftToItsLever).
+                    if (value && IsGateLeftToItsLever(item))
+                    {
+                        RememberPersistentValue(packet.ItemKey, packet.ValueType, packet.Value);
+                        return true;
+                    }
+
                     using (RemoteApplyScope.Begin())
                     {
                         item.SetValueOverride(value);
@@ -2296,6 +2316,11 @@ namespace SilksongCoop.Mod.State
                         // this notification a remote lever/gate/door stays closed/inactive
                         // until the room is reloaded.
                         NotifyPersistentItemApplied(item, value);
+                        // Saved objects whose FSM checks the Activated bool once as the room
+                        // loads (a moss berry taken by the partner) stay in their wait state
+                        // after the value reaches their FSM variable; the FSM is sent along
+                        // the check's done event after a short grace (Silkbound DoneState).
+                        if (value) ScheduleDoneFsmCheck(item);
                     }
                     // Mirror the value into a loaded suspended platform so the cut vine does
                     // not stay intact until the room reloads.
@@ -2318,6 +2343,30 @@ namespace SilksongCoop.Mod.State
                         return true;
                     }
 
+                    // A live StateChangeSequence (bell shrine and similar staged objects) behind
+                    // an arriving int plays its states forward the way the acting player's game
+                    // entered them. Loading the value through OnSetSaveState sends it through the
+                    // returning paths, or jumps to the last state when the complete bool is
+                    // already set (Silkbound PersistentApply.ForSequence).
+                    var sequence = item.GetComponent<StateChangeSequence>();
+                    if (sequence != null)
+                    {
+                        int currentState = ReadIntComponentField(sequence, typeof(StateChangeSequence), "stateValue");
+                        switch (PersistentArrivalPolicy.ForSequence(packet.Value, currentState, sequence.isActiveAndEnabled))
+                        {
+                            case SequenceArrival.Nothing:
+                                RememberPersistentValue(packet.ItemKey, packet.ValueType, packet.Value);
+                                return true;
+                            case SequenceArrival.Play:
+                                if (TryPlayStateChangeSequence(item, sequence, packet.Value))
+                                {
+                                    RememberPersistentValue(packet.ItemKey, packet.ValueType, packet.Value);
+                                    return true;
+                                }
+                                break;
+                        }
+                    }
+
                     using (RemoteApplyScope.Begin())
                     {
                         item.SetValueOverride(packet.Value);
@@ -2337,6 +2386,283 @@ namespace SilksongCoop.Mod.State
                 return false;
             }
         }
+
+        #region Persistent arrival behaviour (levers, gates, sequences, done FSMs)
+
+        // Arrival rules ported from Silkbound (Dahshan228/silkbound, PersistentApply /
+        // LeverHit): an arriving persistent value for an object already live in this room
+        // must play the object's own animation/sequence where loading the value would
+        // jump it to its end state.
+
+        private const float DoneFsmGraceSeconds = 1f;
+        private readonly List<(PlayMakerFSM Fsm, float DueAt)> _pendingDoneFsm =
+            new List<(PlayMakerFSM, float)>();
+
+        private static readonly System.Reflection.FieldInfo? LeverUnlockablesField =
+            AccessTools.Field(typeof(Lever), "unlockables");
+        private static readonly System.Reflection.FieldInfo? LeverFsmGatesField =
+            AccessTools.Field(typeof(Lever), "fsmGates");
+        private static readonly System.Reflection.MethodInfo? StateChangeSequenceSetStateMethod =
+            AccessTools.Method(typeof(StateChangeSequence), "SetState", new[] { typeof(int) });
+
+        private static int ReadIntComponentField(object instance, Type type, string fieldName)
+        {
+            try
+            {
+                var field = AccessTools.Field(type, fieldName);
+                return field != null && field.GetValue(instance) is int value ? value : -1;
+            }
+            catch { return -1; }
+        }
+
+        /// <summary>
+        /// Applies an arriving "true" persistent bool to a live lever in the current room:
+        /// the lever's own hit is replayed while it is off, or the value is only persisted
+        /// when the lever is on already. Returns false when the object is not a lever.
+        /// </summary>
+        private bool TryApplyArrivedLeverValue(PersistentItem<bool> item)
+        {
+            if (item == null) return false;
+            var go = item.gameObject;
+            if (go == null) return false;
+
+            var tk2d = go.GetComponent<Lever_tk2d>();
+            if (tk2d != null)
+            {
+                bool activated = ReadBoolComponentField(tk2d, typeof(Lever_tk2d), "activated");
+                switch (PersistentArrivalPolicy.ForLever(arriving: true, activated))
+                {
+                    case LeverArrival.Hit:
+                        SilksongCoopPlugin.LogInfo($"[EnemySync] Arrived lever value plays Lever_tk2d hit '{go.name}'");
+                        ActivateLeverTk2d(tk2d);
+                        return true;
+                    case LeverArrival.Nothing:
+                        using (RemoteApplyScope.Begin()) PersistLeverState(go);
+                        return true;
+                }
+            }
+
+            var lever = go.GetComponent<Lever>();
+            if (lever != null)
+            {
+                bool activated = ReadBoolComponentField(lever, typeof(Lever), "activated");
+                switch (PersistentArrivalPolicy.ForLever(arriving: true, activated))
+                {
+                    case LeverArrival.Hit:
+                        SilksongCoopPlugin.LogInfo($"[EnemySync] Arrived lever value plays Lever hit '{go.name}'");
+                        ActivateLever(lever);
+                        return true;
+                    case LeverArrival.Nothing:
+                        using (RemoteApplyScope.Begin()) PersistLeverState(go);
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// True when the persistent bool object is a gate (<c>UnlockablePropBase</c>) that a
+        /// live lever in this room already switched on: that lever's own sequence opens the
+        /// gate after its delay, so the arriving gate value must be left alone.
+        /// </summary>
+        private bool IsGateLeftToItsLever(PersistentItem<bool> item)
+        {
+            if (item == null) return false;
+            var go = item.gameObject;
+            if (go == null || go.GetComponent<UnlockablePropBase>() == null) return false;
+            try
+            {
+                var tk2ds = UnityEngine.Object.FindObjectsByType<Lever_tk2d>(FindObjectsSortMode.None);
+                for (int i = 0; i < tk2ds.Length; i++)
+                {
+                    var lever = tk2ds[i];
+                    if (lever == null || !lever.isActiveAndEnabled) continue;
+                    if (!ReadBoolComponentField(lever, typeof(Lever_tk2d), "activated")) continue;
+                    if (!GateArraysContain(LeverTk2dConnectedGatesField?.GetValue(lever) as UnlockablePropBase[],
+                            LeverTk2dFsmGatesField?.GetValue(lever) as PlayMakerFSM[], go))
+                        continue;
+                    if (PersistentArrivalPolicy.LeftToItsLever(arriving: true, leverOn: true)) return true;
+                }
+
+                var levers = UnityEngine.Object.FindObjectsByType<Lever>(FindObjectsSortMode.None);
+                for (int i = 0; i < levers.Length; i++)
+                {
+                    var lever = levers[i];
+                    if (lever == null || !lever.isActiveAndEnabled) continue;
+                    if (!ReadBoolComponentField(lever, typeof(Lever), "activated")) continue;
+                    if (!GateArraysContain(LeverUnlockablesField?.GetValue(lever) as UnlockablePropBase[],
+                            LeverFsmGatesField?.GetValue(lever) as PlayMakerFSM[], go))
+                        continue;
+                    if (PersistentArrivalPolicy.LeftToItsLever(arriving: true, leverOn: true)) return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Gate-to-lever lookup failed: {ex.Message}");
+            }
+            return false;
+        }
+
+        private static bool GateArraysContain(UnlockablePropBase[]? props, PlayMakerFSM[]? fsms, GameObject go)
+        {
+            if (props != null)
+            {
+                for (int i = 0; i < props.Length; i++)
+                {
+                    var prop = props[i];
+                    if (prop != null && prop.gameObject == go) return true;
+                }
+            }
+            if (fsms != null)
+            {
+                for (int i = 0; i < fsms.Length; i++)
+                {
+                    var fsm = fsms[i];
+                    if (fsm != null && fsm.gameObject == go) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Plays a live <c>StateChangeSequence</c> forward to the arriving value with the
+        /// game's own non-returning <c>SetState(int)</c> so its OnEnter events run as the
+        /// acting player's game ran them.
+        /// </summary>
+        private bool TryPlayStateChangeSequence(PersistentItem<int> item, StateChangeSequence sequence, int value)
+        {
+            if (item == null || sequence == null || StateChangeSequenceSetStateMethod == null) return false;
+            try
+            {
+                using (RemoteApplyScope.Begin())
+                {
+                    StateChangeSequenceSetStateMethod.Invoke(sequence, new object[] { value });
+                    // SaveState reads stateValue through OnGetSaveState (the item is not value-
+                    // overridden here), so SceneData holds the value this game reached too.
+                    item.SaveState();
+                }
+                SilksongCoopPlugin.LogInfo(
+                    $"[EnemySync] Arrived StateChangeSequence value {value} played on '{sequence.gameObject.name}'");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Failed playing state change sequence: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Queues the one-second-later check of a saved object's FSM after a "done" value
+        /// arrived (Silkbound PersistentApply.DoneState): the check runs once the value had
+        /// time to play locally; a FSM busy with the local player's own interaction is left
+        /// alone.
+        /// </summary>
+        private void ScheduleDoneFsmCheck(PersistentItem<bool> item)
+        {
+            try
+            {
+                var go = item?.gameObject;
+                if (go == null) return;
+                // Enemies are owned by enemy sync: their FSMs run their own death paths.
+                if (go.GetComponent<HealthManager>() != null) return;
+                var fsms = go.GetComponents<PlayMakerFSM>();
+                if (fsms == null || fsms.Length == 0) return;
+                var fsm = FSMUtility.FindFSMWithPersistentBool(fsms);
+                if (fsm == null || fsm.Fsm == null) return;
+                _pendingDoneFsm.Add((fsm, Time.unscaledTime + DoneFsmGraceSeconds));
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Failed scheduling done FSM check: {ex.Message}");
+            }
+        }
+
+        private void PumpPendingDoneFsms()
+        {
+            if (_pendingDoneFsm.Count == 0) return;
+            float now = Time.unscaledTime;
+            for (int i = _pendingDoneFsm.Count - 1; i >= 0; i--)
+            {
+                var entry = _pendingDoneFsm[i];
+                if (entry.Fsm == null)
+                {
+                    _pendingDoneFsm.RemoveAt(i);
+                    continue;
+                }
+                if (now < entry.DueAt) continue;
+                _pendingDoneFsm.RemoveAt(i);
+                try
+                {
+                    var states = BuildDoneChecks(entry.Fsm);
+                    if (states == null) continue;
+                    string? done = PersistentArrivalPolicy.DoneState(entry.Fsm.ActiveStateName, states);
+                    if (done == null) continue;
+                    SilksongCoopPlugin.LogInfo(
+                        $"[EnemySync] Arrived done sends '{entry.Fsm.gameObject.name}' / {entry.Fsm.FsmName} from '{entry.Fsm.ActiveStateName}' to '{done}'");
+                    CutsceneFollower.SetStateSafe(entry.Fsm, done);
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[EnemySync] Done FSM check failed: {ex.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Reduces a PlayMaker FSM to what <see cref="PersistentArrivalPolicy.DoneState"/>
+        /// needs: for every state its name, the event its <c>BoolTest</c> of the
+        /// <c>Activated</c> bool sends when true, and its transitions by event. Returns null
+        /// when no state tests the Activated bool.
+        /// </summary>
+        private static List<PersistentFsmState>? BuildDoneChecks(PlayMakerFSM fsm)
+        {
+            var fsmStates = fsm?.FsmStates;
+            if (fsmStates == null || fsmStates.Length == 0) return null;
+
+            var result = new List<PersistentFsmState>(fsmStates.Length);
+            bool anyCheck = false;
+            for (int i = 0; i < fsmStates.Length; i++)
+            {
+                var state = fsmStates[i];
+                if (state == null) continue;
+
+                string? doneEvent = null;
+                var actions = state.Actions;
+                if (actions != null)
+                {
+                    for (int a = 0; a < actions.Length; a++)
+                    {
+                        if (actions[a] is HutongGames.PlayMaker.Actions.BoolTest test &&
+                            test.boolVariable != null && test.boolVariable.Name == "Activated")
+                        {
+                            doneEvent = test.isTrue != null ? test.isTrue.Name : null;
+                            if (doneEvent != null) break;
+                        }
+                    }
+                }
+
+                var transitions = new Dictionary<string, string>(StringComparer.Ordinal);
+                var raw = state.Transitions;
+                if (raw != null)
+                {
+                    for (int t = 0; t < raw.Length; t++)
+                    {
+                        var tr = raw[t];
+                        if (tr == null) continue;
+                        if (string.IsNullOrEmpty(tr.EventName) || string.IsNullOrEmpty(tr.ToState)) continue;
+                        if (!transitions.ContainsKey(tr.EventName)) transitions[tr.EventName] = tr.ToState;
+                    }
+                }
+
+                if (doneEvent != null) anyCheck = true;
+                result.Add(new PersistentFsmState(state.Name, doneEvent, transitions));
+            }
+            return anyCheck ? result : null;
+        }
+
+        #endregion
 
         /// <summary>
         /// Applies the remaining hit count of a geo rock: updates the live FSM variable so
