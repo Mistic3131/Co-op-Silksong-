@@ -19,7 +19,7 @@
 | --- | --- |
 | Оригинальный мод | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — автор **Nirok85** и участники, MIT |
 | База форка | исходники upstream **4.0.4-beta**, протокол **v15** |
-| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.18` / `coopfix36` (18.12.2026, локальная сборка) |
+| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.18-beta` / `coopfix36` (18.12.2026, бета-пререлиз) |
 | Лицензия | MIT — копирайт оригинала сохранён, добавлены строки о модификациях форка (см. [LICENSE](LICENSE)) |
 | Аддитивные пакеты протокола | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal удалён; протокол остаётся v15) |
 
@@ -65,13 +65,14 @@
 - Версия **4.1.18 / coopfix36**, протокол **v15**, версия игры для привязок: **1.1.33404**.
 - Локальные проверки этого дерева: сборка Release 0 предупреждений / 0 ошибок, xUnit
   **2486/2486**, BindingCheck **61 метод / 7 полей**, exe-проверки 54 / 8/8 / 33/33 / 50.
-- 4.1.18 — локальная сборка поверх 4.1.17: правила применения персистентных значений мира,
+- 4.1.18-beta — бета-сборка поверх 4.1.17: правила применения персистентных значений мира,
   перенесённые из Silkbound (пришедшее значение рычага проигрывает собственный удар рычага,
   значение ворот оставляется собственному рычагу, живая `StateChangeSequence` проигрывает
   состояния вперёд, объект с FSM, проверяющим `Activated` только при загрузке комнаты,
   переводится по событию «готово»). Живая игра вдвоём на 4.1.17 / 4.1.18 ещё впереди — до неё
   считайте 4.1.17 текущим кандидатом.
-- Опубликовано: [v4.1.17 (coopfix35)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.17);
+- Бета-пререлиз: [v4.1.18-beta (coopfix36)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.18-beta);
+  Опубликовано: [v4.1.17 (coopfix35)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.17);
   первым публичным релизом был [v4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13).
 
 ## Бета-релизы

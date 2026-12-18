@@ -18,7 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
-| 4.1.18 (local build) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
+| 4.1.18-beta (prerelease) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
 | 4.1.17 (published) | coopfix35 | 18.12 | ability sync hook fix (`TeamCherry.SharedUtils.VariableExtensions.SetVariable` is the setter the FSM actually calls — `hasBrolly` from the guest now reaches the host) + ability polling; boss wait near the arena (`NearBoss` radius 22 for the 7 Room bosses); wave arenas (guest starts via host sync, no double `StartBattle`, wave follow, wave mobs are not treated as bosses); levers: scripted `SetActivatedInert`/`JoinedLevers` states + persistent lever replay; paid bell benches synced via `PersistentState`; bug-hunt fixes (shop tool loadout, spectator state after leaving save, wallet cocoon replica, `GateClosed` repeatable, Rebind scene hash/scene filter/restore, revive locks, cutscene pending state, bench checkpoint relay) |
 | 4.1.16 (published) | coopfix34 | 18.12 | fixes after the 4.1.15 live test: Rebind cocoon — host Down carries cocoon X/Y + window (guest sees the host's cocoon), freed hero restored with ≥1 mask + 1.5 s grace, stale Down right after Freed ignored, all hero lock states cleared; lever sync built on the game's own `Lever.Hit`/`Execute` (doesNotActivate/trapdoor levers broadcast, one-shot pulses transient, `Lever_tk2d`/`BridgeLever`); guest keeps its own save slot and saves once after the session ends (guest save guard removed) |
 | 4.1.15 (unreleased) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
@@ -41,14 +41,15 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
-## 4.1.18 / coopfix36 (18.12.2026, local build)
+## 4.1.18-beta / coopfix36 (18.12.2026, beta prerelease)
 
 Arrival rules for persistent world values ported from
 [Silkbound](https://github.com/Dahshan228/silkbound) (`PersistentApply`, `LeverHit`): an
 arriving `PersistentState` value for an object that is already live in the current room now
 plays the object's own animation/sequence where loading the value jumped to its end state.
 Build 0 warnings / 0 errors, xUnit 2486/2486, BindingCheck 61/7, exe checks
-54 / 8/8 / 33/33 / 50. Protocol v15 (no new packets). Not pushed to GitHub (local build).
+54 / 8/8 / 33/33 / 50. Protocol v15 (no new packets). Published as GitHub prerelease
+`v4.1.18-beta` (a live two-player session is still to be played).
 
 - **An arriving lever's "on" value plays the lever's own hit** (`LeverArrival.Hit`): for a
   `Lever_tk2d` / `Lever` that is still off here, the receiver replays the lever's hit path

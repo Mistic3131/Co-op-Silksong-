@@ -18,7 +18,7 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.18` / `coopfix36` (2026-12-18, local build) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.18-beta` / `coopfix36` (2026-12-18, beta prerelease) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
 | Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal removed; protocol stays v15) |
 
@@ -56,12 +56,13 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 - Version **4.1.18 / coopfix36**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
 - Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2486/2486**,
   BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 50.
-- 4.1.18 is a local build on top of 4.1.17: arrival rules for persistent world values ported from
-  Silkbound (an arriving lever value plays the lever's own hit, a gate value is left to its own
-  lever, a live `StateChangeSequence` plays its states forward, a saved object whose FSM only
+- 4.1.18-beta is a beta build on top of 4.1.17: arrival rules for persistent world values ported
+  from Silkbound (an arriving lever value plays the lever's own hit, a gate value is left to its
+  own lever, a live `StateChangeSequence` plays its states forward, a saved object whose FSM only
   checks `Activated` on load is sent along its done event). A live two-player session on 4.1.17 /
   4.1.18 is still to be played — treat 4.1.17 as the current release candidate until then.
-- Published: [v4.1.17 (coopfix35)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.17);
+- Beta prerelease: [v4.1.18-beta (coopfix36)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.18-beta);
+  Published: [v4.1.17 (coopfix35)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.17);
   the first public release was [v4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13).
 
 ## Beta releases
