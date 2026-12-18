@@ -2,6 +2,11 @@
 
 Welcome to the Silksong Co-op documentation hub.
 
+> This documentation is inherited from the upstream project
+> ([Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod)). Fork-specific
+> changes since 4.0.4-beta are listed in [FORK-CHANGELOG.md](../FORK-CHANGELOG.md); the fork
+> READMEs are [README.md](../README.md) and [README.ru.md](../README.ru.md).
+
 User-facing setup instructions and guides are located in the [English README](../README.md) and [Russian README](../README.ru.md).
 
 ## Release channels

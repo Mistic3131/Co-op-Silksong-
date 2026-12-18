@@ -1,90 +1,107 @@
-# Hollow Knight: Silksong Co-op
+# Silksong Co-op — coopfix fork
 
-![Version](https://img.shields.io/badge/Beta-4.0.4--beta.1-orange)
-[![Core and Mod CI status](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/Nirok85/silksong-coop-mod/actions/workflows/ci.yml)
+**Fork of the community co-op mod for Hollow Knight: Silksong** originally created by
+**[Nirok85](https://github.com/Nirok85)** and contributors
+([Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod), MIT License).
+
+This fork keeps the upstream co-op core and adds its own fixes and features. Own work started
+on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol **v15**): the
+first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.12 (coopfix30)**.
+Everything changed since 4.0.4-beta is listed in [FORK-CHANGELOG.md](FORK-CHANGELOG.md);
+upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 
 [Русская версия](README.ru.md)
 
-Explore Pharloom together in a two-player co-op mod for the Steam PC version of Silksong. Fight enemies together and choose which progress to share. Each player manages their own health, silk, and equipped gear.
+## Attribution and fork base
 
-One player hosts from a running game client with a loaded save. Dedicated servers and headless game hosts are unsupported.
+| | |
+| --- | --- |
+| Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
+| Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.12` / `coopfix30` (2026-12-18) |
+| License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
+| Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x5F` CoopSignal (protocol stays v15) |
 
-## Compatibility and status
+## What this fork adds over upstream 4.0.4-beta
 
-Use the same mod release on every client. The handshake compares the wire protocol and Unity game version (`Application.version`). Steam also compares the mod version. Steam Build ID is recorded for diagnostics and recorded in stable build CI. Direct UDP supports two players. Steam 3+ is experimental. See the [verification table](#verification-by-layer) for tested operating systems, transports and remaining checks.
+- **Stability and game compatibility**: hook binding for game 1.1.33404, cutscene-room save
+  readiness, revive through the game's `HeroController.Respawn()`, clone spawn/facing/skin fixes,
+  desync auto-resync, F10 skin and menu fixes.
+- **World and cosmetic sync**: persistent states (geo rocks, breakables), vines, infected bursts,
+  suspended platforms, levers and pressure plates, cut grass, collectable pickups, catch-up when
+  a partner enters the room or joins late.
+- **Bosses**: FSM event relay and phase alignment, bidirectional boss phase (0x59), BattleScene
+  counters (0x5A), boss defeat flags and Silk Hearts for late joiners (0x5E).
+- **Enemies and drops**: position correction, FSM state alignment for regular mobs, drop
+  replication (0x58), pickup claim fixes.
+- **Progress for late joiners**: quest progress (0x5C), map reveal (0x5D), map unlock flags,
+  full quest snapshot and key items in the first snapshot, collectable stacks (0x5B).
+- **Map**: partner icons on the room map and the wide zone map, slot-based tint.
+- **3 players**: player slots and P3 colour, `SteamMaxPlayers = 3` default, 3-player revive,
+  spectator and HUD handling.
+- **UI / QoL**: violet F10 menu with separate SYNC tab, toasts bottom-right with fixed
+  rounded corners, partner state in the watermark, "Ally dash trail" wording, **F8 call partner**
+  (0x5F), **save backup button** in the menu, **auto-saved diagnostics bundle** on session end.
 
-| Channel | Version | Wire protocol | Package |
-| --- | --- | --- | --- |
-| Stable | v4.0.1 · `3df307fa0393` | [v12](docs/protocol-v12.md) | [Stable downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.1) |
-| Beta | v4.0.4-beta.1 · `2603463b5d46` | [v15](docs/protocol-v15.md) | [Beta downloads](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1) |
-| Development | **4.0.4** | [v15](docs/protocol-v15.md) | Built from the current source tree as `SilksongCoop_v4.0.4.zip` |
+The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
-Change versions together. If you roll back, reinstall the same earlier release on each client and restore the corresponding save backup if needed.
+## Status
 
-## Verification by layer
+- Version **4.1.12 / coopfix30**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2090/2090**,
+  BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 49.
+- A live two-player game session has **not** been run for 4.1.12 yet. Treat the latest
+  coop-fix build as a candidate until it is played through.
 
-| Layer | Result | Date and revision | Scope |
-| --- | --- | --- | --- |
-| Stable v4.0.1 archives | Published · protocol v12 | 2026-11-22 · `3df307fa03939ab3048bce4a4f4073c0cf7e6724` | Downloaded full Windows and plugin-only ZIPs. Both matched their published hashes. Their DLLs report build commit `6c4efc997283e9a76bc31ce279cbc4d02137bce9` and the full ZIP includes an active config. |
-| Beta v4.0.4-beta.1 | Published prerelease · protocol v15 | 2026-12-01 · [2603463b5d46](https://github.com/Nirok85/silksong-coop-mod/commit/2603463b5d4665e339057be6f660659256670d4e) | Release notes report preflight against Steam build 22479045 on Linux. See [tagged beta evidence](docs/testing.md#current-beta). |
-| Historical Core and adapter baseline | 1,916 xUnit tests, 138 adapter checks and network smoke passed | 2026-12-01 · 4.0.4 working tree based on `fb697f344c70f12e3727137df97211cfb096ca6e` | Linux, .NET 8. Includes real UDP loopback and selected Unity integration code compiled against shims. |
-| Historical Mod and game binding baseline | Release build passed with zero warnings and errors. 41 method bindings and 7 fields verified. | 2026-12-01 · Same 4.0.4 working tree | Linux with installed Steam build 22479045. |
-| Two-client game smoke | Ready, inventory unlock and wallet recovery observed | 2026-11-29 · Historical 4.0.3 candidate working tree. Exact SHA unavailable. | Two Windows clients, Silksong 1.0.30000, UDP loopback, disposable saves in `Tut_01`. Historical candidate evidence. |
-| Historical development installation | Three ZIPs passed layout, hash, DLL/PDB and config-preservation checks | 2026-12-01 · Same 4.0.4 working tree | Windows x64 full, plugin-only and Thunderstore packages. |
-| Live Steam P2P, LAN/VPN, scene, save and installation matrix | Pending for v4.0.4-beta.1 | Tagged at `2603463b5d46` | See the [stable release matrix](docs/release-checklist.md#required-stable-release-matrix). Three-plus Steam remains experimental. |
+## Hotkeys
 
-The installation guide covers Windows x64 with the bundled loader and Linux or macOS with platform-specific BepInEx. The runtime evidence above is specific to the tested configurations. On pull requests and beta tags, check **Mod build status** to see whether the protected runner compiled the mod. A successful game-backed build is required on stable tags.
+- **F10** — open/close the co-op menu
+- **F9** — toggle spectator camera follow
+- **F11** — toggle the network diagnostics overlay
+- **F8** — call your partner (toast on their screen); keybind `Keybinds.CallPartner`
 
-## Installation & Updates
+Keybinds and gameplay options live in `BepInEx/config/com.silksong.coop.cfg`.
 
-The filenames below are for stable. For beta, download the corresponding archive from the [v4.0.4-beta.1 release](https://github.com/Nirok85/silksong-coop-mod/releases/tag/v4.0.4-beta.1). To build the current source tree, follow the [build guide](docs/RELEASING.md).
+## Installation
 
-- **Windows x64 (Full package):** Close the game and extract `SilksongCoop_v4.0.1.zip` into the game installation folder. BepInEx 5.4.21 is included. Keep `winhttp.dll` next to the game executable.
-- **Existing BepInEx 5.4.x install:** Download `SilksongCoop_v4.0.1_plugin-only.zip` and place the mod DLLs in `BepInEx/plugins/SilksongCoop/`. On Linux or macOS, use the BepInEx loader appropriate for your platform.
-- **Existing settings:** Back up `BepInEx/config/com.silksong.coop.cfg` before updating from the published v4.0.1 archives. The published full ZIP contains that active file. Packages built from the current source include only `com.silksong.coop.cfg.example` in the plugin folder.
+The mod DLLs are `SilksongCoop.Core.dll` and `SilksongCoop.Mod.dll`.
 
-**Updating:** With the game closed, move the previous `SilksongCoop` plugin folder outside `BepInEx/plugins/`. Check for loose `SilksongCoop.Mod.dll` and `SilksongCoop.Core.dll` from older installs inside the plugins tree. Move those copies out too. Install both DLLs from the same archive, and keep the active configuration in `BepInEx/config/`. See the [archive installation guide](assets/INSTALL.txt).
+1. Close the game. Both players must use the **same build**.
+2. Copy both DLLs into `...\Hollow Knight Silksong\BepInEx\plugins\SilksongCoop\`
+   (BepInEx 5.4.21; the full package also bundles BepInEx and `winhttp.dll`).
+3. Launch the game through Steam, load a save and press **F10**.
 
-Launch Silksong through Steam, load a save, and press **F10** to open the mod menu.
+For details on the network requirements, save protection and trust model see the upstream
+documentation in [docs/](docs/README.md), [SECURITY.md](SECURITY.md) and
+[assets/INSTALL.txt](assets/INSTALL.txt).
 
-## Network Requirements & How to Play
+## Progress sharing
 
-- For **Steam P2P**, launch the game through Steam. Open **Host** → **HOST Steam P2P Lobby** → **Invite Steam Friends…**. Your partner accepts the invite in Steam. Enable the Steam Overlay to open the in-game invite dialog. Steam P2P handles NAT traversal.
-- **Direct UDP (LAN, VPN, or Port Forwarding):** Open **Host** → **HOST UDP (Room Code)** and copy the room code. Your partner opens **Join**, enters the code, and selects **JOIN via IP / Code**.
-  - Default port: `7777/UDP`.
-  - The host must allow inbound UDP traffic on the configured port in their firewall.
-  - For a full-code session over the internet without a VPN, forward that UDP port on the host's router.
-  - Use the full room code on LAN, VPN or the internet. Prefer Steam P2P or a trusted VPN when playing remotely. Reserve raw IP and legacy address-only codes for trusted peers on private test networks. See the [transport trust model](SECURITY.md#transport-security).
+In v15 currency, inventory and allowlisted quest flags are **off by default**. Open
+**F10 → SYNC**, confirm that you have a save backup, and choose the same sharing options on
+both sides (the connection is refused when they differ). The backup checkbox only records
+your acknowledgment; the fork's **Back up save now** button copies the active profile folder
+into `BepInEx/SilksongCoop-save-backups/save-<profileID>-<yyyyMMdd-HHmmss>/` and keeps the
+newest 5 copies.
 
-### Hotkeys
-- **F10**: Toggle co-op menu
-- **F9**: Toggle spectator camera follow
-- **F11**: Toggle network diagnostics overlay
+## Build and test from source
 
-Keybinds and gameplay options can be configured in `BepInEx/config/com.silksong.coop.cfg`.
+```powershell
+dotnet build SilksongCoop.sln -c Release `
+  -p:ManagedDir="<game>\Hollow Knight Silksong_Data\Managed"
+dotnet test tests\SilksongCoop.Tests\bin\Release\net8.0\SilksongCoop.Tests.dll
+```
 
-## Save File Protection & Trust Model
+Additional checks: `tools\SilksongCoop.BindingCheck`, and the exe checks under
+`tests\SilksongCoop.{ModSourceChecks,SolSessionChecks,WalletPumpChecks,RuntimeChecks}`.
+See [docs/RELEASING.md](docs/RELEASING.md) and [docs/testing.md](docs/testing.md) for the
+upstream build and release process.
 
-In v15, currency (rosaries, shell shards and currency rewards), inventory (unlocks, fragments and permanent upgrades), and allowlisted quest flags are off by default. Choose matching options under **F10 → Settings → Progress Sharing**. Before your first session, confirm that you made and checked a save backup. The mod only records your acknowledgment.
+## Credits and license
 
-World state, enemies, bench checkpoints, ordinary gameplay, and native save fields outside those categories can change with any sharing settings. Older releases use their original sharing behavior. Play with people you trust. Use a disposable save or [make a backup](SECURITY.md#save-protection).
+- Original mod: **Nirok85** and contributors — [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod)
+- Fork changes since 4.0.4-beta: **Mistic3131**
+- License: [MIT](LICENSE) (original copyright (c) 2026 Nirok85 and contributors, retained).
+- Bundled third-party components are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-## Gameplay Mechanics and Limits
-
-- A fallen player enters spectator mode. After 20 seconds by default, they revive near a living partner in the same room if a safe spot is available. Otherwise they return to their bench. If both players fall, they respawn at the last bench.
-- Steam sessions with three or more players are experimental and not verified in this release. UDP is designed for two players. Certain scripted doors and boss phases can diverge between peers.
-
-## Troubleshooting
-
-- **F10 menu does not appear:** Check `BepInEx/LogOutput.log` for plugin startup messages and errors.
-- **Steam invite fails:** Ensure the game was launched through Steam and the Steam Overlay is enabled.
-- **UDP connection fails.** Check the room code and verify that the firewall and any router forwarding rule use the host's configured UDP port. If you use a VPN, verify that both players are connected.
-- **Uninstall:** Close the game and delete the `BepInEx/plugins/SilksongCoop/` directory.
-
-## Project Links
-
-[Documentation map](docs/README.md) · [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md) · [Testing](docs/testing.md) · [Game compatibility](docs/game-compatibility.md) · [Build and release](docs/RELEASING.md) · [Security policy](SECURITY.md)
-
-Unofficial fan mod. [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md)
-
-The [testing guide](docs/testing.md) describes the development soak and the separate requirements for verification in game.
+Unofficial fan mod, not affiliated with Team Cherry.
