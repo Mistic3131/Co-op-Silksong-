@@ -5,7 +5,7 @@ This repository is a fork of [Nirok85/silksong-coop-mod](https://github.com/Niro
 
 Own work began on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol
 v15, `docs/protocol-v15.md`). The first fork build is `4.0.4-beta-coopfix`; the series
-continues through `coopfix34` (4.1.16, the current public release); the first public release
+continues through `coopfix35` (4.1.17, the current public release); the first public release
 was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 [CHANGELOG.md](CHANGELOG.md) and was not rewritten.
 
@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.17 (published) | coopfix35 | 18.12 | ability sync hook fix (`TeamCherry.SharedUtils.VariableExtensions.SetVariable` is the setter the FSM actually calls — `hasBrolly` from the guest now reaches the host) + ability polling; boss wait near the arena (`NearBoss` radius 22 for the 7 Room bosses); wave arenas (guest starts via host sync, no double `StartBattle`, wave follow, wave mobs are not treated as bosses); levers: scripted `SetActivatedInert`/`JoinedLevers` states + persistent lever replay; paid bell benches synced via `PersistentState`; bug-hunt fixes (shop tool loadout, spectator state after leaving save, wallet cocoon replica, `GateClosed` repeatable, Rebind scene hash/scene filter/restore, revive locks, cutscene pending state, bench checkpoint relay) |
 | 4.1.16 (published) | coopfix34 | 18.12 | fixes after the 4.1.15 live test: Rebind cocoon — host Down carries cocoon X/Y + window (guest sees the host's cocoon), freed hero restored with ≥1 mask + 1.5 s grace, stale Down right after Freed ignored, all hero lock states cleared; lever sync built on the game's own `Lever.Hit`/`Execute` (doesNotActivate/trapdoor levers broadcast, one-shot pulses transient, `Lever_tk2d`/`BridgeLever`); guest keeps its own save slot and saves once after the session ends (guest save guard removed) |
 | 4.1.15 (unreleased) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
 | 4.1.14 (unreleased) | coopfix32 | 18.12 | in-game chat + host `/set` rules, boss co-op (wait for everyone in arena, HP scaling 150/200/250%, 15 Act 1 bosses, wave arenas), down-and-back in boss fights, Rebind cocoon rescue, shared wallet cocoon, shops/quest rewards once for all, Waiting Room + synced start, host auto-save, personal bench/loadout, dress colour + name tags, Act 1 shared cutscenes, personal rides; F8 partner ping removed; shared story flags; power resilience (null guards around optional systems) |
@@ -38,6 +39,69 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.17 / coopfix35 (18.12.2026, published)
+
+Release after the 4.1.16 two-player test of 18.12. Build 0 warnings / 0 errors, xUnit
+2466/2466, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Published as GitHub release
+`v4.1.17`.
+
+- **Abilities gained by the guest now reach the host (e.g. the "float" Brolly)**:
+  the game's PlayMaker action `SetPlayerDataVariable` (and `SetPlayerDataBool`, collectable
+  pickups, etc.) calls `TeamCherry.SharedUtils.VariableExtensions.SetVariable(IIncludeVariableExtensions,
+  string, object, Type)` — a different extension class than the
+  `GenericVariableExtension.VariableExtensionsGeneric` that `ProgressionHooks` patched, so
+  FSM-granted ability flags were never announced. New `SharedVariableHooks` patches the real
+  setter; additionally `PollSharedBools` now watches `SharedSaveBoolPolicy.AbilityBools` like
+  map/met flags as a safety net.
+- **Boss wait-for-all starts near the boss arena, not across the whole room**: the 7 bosses
+  that used `Room()` (`bellBeast`, `skullKing`, `lace`, `antTrapper`, `farFieldsGuard`,
+  `widow`, `phantom`) now use `NearBoss` (hero within 22 units of the boss object; falls
+  back to the whole room when the object is unresolved). Trigger arenas are unchanged.
+- **Wave arenas**:
+  - the guest's `StartBattle` from host sync no longer goes through the wait-for-all hold
+    (the host already started — this deadlocked the guest before), and the start is sent
+    once (`IsBattleSceneStartInProgress` guard against the double `StartBattle` from
+    `ApplyRemoteBattleSceneSync` + `FollowHostWaveArena`);
+  - the guest starts the arena even when not overlapping the trigger collider (standing
+    near the arena is enough);
+  - a guest who starts the arena first tells the host (periodic battle-start notice);
+  - the host relays its start immediately instead of waiting for the 0.4 s throttle;
+  - `_hostArenaWave` is no longer wiped on the first call in a room (race at packet arrival);
+  - ordinary wave mobs (`BattleWave` sets `ignorePersistence`) are no longer treated as
+    boss sync targets, so their FSM events are not relayed and kill claims use the normal
+    (unconditional for regular mobs) policy instead of the boss damage proof.
+- **Levers (full audit of all 662 scene bundles)**: scripted lever state actions
+  (`Lever.SetActivatedInert[WithAnim]`, `JoinedLevers.SetLeversActivated/ForceActivateLevers/
+  ResetLevers/ForceResetLevers/PlayHitAnim`) are relayed through the existing
+  `LeverActivated` event (StateRevision 2–10, protocol v15 unchanged); persistent lever hits
+  are also recorded in the world-event replay registry for late join/reconnect.
+- **Paid Bell Benches (rosaries)** are shared: the game persists a bought bench as a
+  `PersistentBoolItem` record that is already transported by `PersistentState`. New
+  `BenchHooks` (installed from `ProgressionHooks.Install`) broadcasts `BellBench.Opened/Open`
+  and applies a partner's unlock immediately (persistent record, FSM `Activated`/`ACTIVATED`,
+  fallback `Opened()`), ignores a stale `false`, remembers unlocks for rooms not loaded yet
+  and opens already-bought benches on re-entry; 13 paid bench scenes covered.
+- **Bug-hunt fixes (same classes of bugs as before)**:
+  - a partner's shop purchase of a tool uses `UnlockToolKeepingOwnLoadout` (no more
+    `ReplaceToolEquips`/`Lock` rewriting the receiver's loadout/crest);
+  - leaving the save from a spectator / rebind watch abandons the death lifecycle
+    (`DeathLifecycleCoordinator.AbandonForSessionEnd()`), so a leftover spectator countdown
+    can no longer revive/teleport the hero outside the session;
+  - a partner's wallet cocoon replica is created even when the local player's own vanilla
+    cocoon lies in the same room (`HasVanillaCocoonInScene` now only skips the local owner's
+    own record);
+  - `GateClosed` is repeatable: no longer written to / deduplicated against the one-shot
+    cosmetic history (a gate that closes again is mirrored again);
+  - Rebind: `BroadcastNews` uses the news' own room hash (not `LocalSceneHash()`),
+    `UpPeersInRoom` filters by the down's scene, `OnSessionStarted` restores the hero with
+    ≥1 mask + invulnerability, and `AbandonForSessionEnd` drops stale death state;
+  - revive: lock states and `hazardRespawning` are cleared after `Respawn` and after a bench
+    respawn;
+  - `CutsceneFollower.Follow` keeps the latest state when the FSM is not bound yet and
+    applies it on attach;
+  - 3-player bench checkpoint: a guest's checkpoint is relayed by the host to every other
+    peer, and another peer's pending checkpoint is no longer wiped.
 
 ## 4.1.16 / coopfix34 (18.12.2026, published)
 
