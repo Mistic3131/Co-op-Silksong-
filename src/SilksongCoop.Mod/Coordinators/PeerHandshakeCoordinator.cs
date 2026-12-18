@@ -546,16 +546,22 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 _lastBenchCheckpoint = bench;
                 _benchSave = save;
+                var transport = _transportProvider();
                 foreach (var recipient in session.RemotePeerIds)
                 {
-                    if (recipient != peer && _outgoingCheckpoints.ContainsKey(recipient))
-                        _outgoingCheckpoints[recipient] = bench;
+                    if (recipient == peer) continue;
+                    // Relay a guest's checkpoint to every other peer, not only to peers that
+                    // already had a queued checkpoint: in a 3-player session the host is the hub
+                    // that must forward a guest's bench to the other guest.
+                    _outgoingCheckpoints[recipient] = bench;
+                    if (transport != null && HasQueuedLifecycle(recipient))
+                        PumpBenchCheckpoint(transport, recipient);
                 }
                 _outgoingCheckpoints.Remove(peer);
                 _checkpointRetryAt.Remove(peer);
             }
 
-            _pendingCheckpoints.Clear();
+            _pendingCheckpoints.Remove(peer);
             if (!TryApplyRemoteBenchCheckpoint(bench.SceneName, bench.RespawnMarker, bench.SpawnType, bench.FacingRight))
                 _pendingCheckpoints[peer] = bench;
         }

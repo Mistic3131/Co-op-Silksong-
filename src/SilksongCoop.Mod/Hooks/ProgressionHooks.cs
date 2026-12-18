@@ -19,6 +19,9 @@ namespace SilksongCoop.Mod.Hooks
 
         internal static void Install(Harmony harmony)
         {
+            try { BenchHooks.Install(harmony); }
+            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[BenchSync] install call failed: {ex.Message}"); }
+
             if (_installed || _failed) return;
             try
             {

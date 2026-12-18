@@ -30,11 +30,21 @@ namespace SilksongCoop.Mod.State
         }
 
         private const float WaveArenaLookIntervalSeconds = 0.2f;
+        private const float ArenaStartRequestSeconds = 4f;
+        private const float GuestStartNotifyIntervalSeconds = 1f;
 
         private readonly Dictionary<ulong, BattleSceneLastSent> _battleSceneLastSent =
             new Dictionary<ulong, BattleSceneLastSent>();
         private float _nextBattleSceneSyncAt;
         private float _nextBattleSceneSyncWarnAt = -1000f;
+
+        // BattleScene instance id -> unscaled time of the last allowed StartBattle call (local game
+        // walk-in, hold release or host-synced start). Used to avoid launching DoStartBattle twice
+        // during its battleStartPause and to broadcast the start to the peer right away.
+        private readonly Dictionary<int, float> _battleSceneStartRequestedAt =
+            new Dictionary<int, float>();
+        private float _nextGuestStartNotifyAt;
+        private bool _battleSceneStartBroadcastPending;
 
         // Wave-arena following (guest side): host's wave per arena path, this game's kicked wave per
         // instance, and the host's win/completion flags for the arena.
@@ -101,6 +111,95 @@ namespace SilksongCoop.Mod.State
             SilksongCoopPlugin.LogWarn(message);
         }
 
+        /// <summary>Records that the game allowed a local <c>BattleScene.StartBattle</c> for this arena.</summary>
+        internal void NoteLocalBattleSceneStartRequested(BattleScene? scene)
+        {
+            if (scene == null) return;
+            try { _battleSceneStartRequestedAt[scene.GetInstanceID()] = Time.unscaledTime; }
+            catch { }
+            // Broadcast the start on the very next frame instead of waiting for the 0.4 s
+            // snapshot throttle, so both arenas run the battleStartPause together and the
+            // guest is not still spawning wave 0 while the host is already killing it.
+            _battleSceneStartBroadcastPending = true;
+            _nextGuestStartNotifyAt = 0f;
+        }
+
+        /// <summary>
+        /// True while a local <c>StartBattle</c> is already running (the private <c>started</c> flag is set
+        /// only after <c>battleStartPause</c>, so an unguarded second call would launch a duplicate wave 0).
+        /// </summary>
+        internal bool IsBattleSceneStartInProgress(BattleScene? scene)
+        {
+            if (scene == null) return false;
+            EnsureBattleSceneFields();
+            if (ReadPrivateBool(scene, _battleSceneStartedField)) return true;
+            return IsBattleSceneStartPending(scene, Time.unscaledTime);
+        }
+
+        private bool IsBattleSceneStartPending(BattleScene? scene, float now)
+        {
+            if (scene == null) return false;
+            int id;
+            try { id = scene.GetInstanceID(); }
+            catch { return false; }
+            if (!_battleSceneStartRequestedAt.TryGetValue(id, out float at)) return false;
+            if (now - at <= ArenaStartRequestSeconds) return true;
+            _battleSceneStartRequestedAt.Remove(id);
+            return false;
+        }
+
+        private bool TryStartArenaFromHost(BattleScene? battle, float now)
+        {
+            if (battle == null) return false;
+            EnsureBattleSceneFields();
+            if (ReadPrivateBool(battle, _battleSceneStartedField)) return false;
+            if (IsBattleSceneStartPending(battle, now)) return false;
+            if (!LocalHeroCanStartArena(battle)) return false;
+            BossCoopService.StartBattleFromHostSync(battle);
+            try { _battleSceneStartRequestedAt[battle.GetInstanceID()] = now; }
+            catch { }
+            return true;
+        }
+
+        private void EnsureWaveArenaRoom(string room)
+        {
+            string normalized = room ?? string.Empty;
+            if (string.Equals(normalized, _waveArenaRoom, StringComparison.Ordinal)) return;
+            _waveArenaRoom = normalized;
+            _hostArenaWave.Clear();
+            _waveArenaProgress.Clear();
+            _hostArenaFlags.Clear();
+            _nextGuestStartNotifyAt = 0f;
+            if (_battleSceneStartRequestedAt.Count > 0)
+            {
+                float now = Time.unscaledTime;
+                List<int>? expired = null;
+                foreach (var pair in _battleSceneStartRequestedAt)
+                {
+                    if (now - pair.Value > ArenaStartRequestSeconds) (expired ??= new List<int>()).Add(pair.Key);
+                }
+                if (expired != null)
+                {
+                    for (int i = 0; i < expired.Count; i++) _battleSceneStartRequestedAt.Remove(expired[i]);
+                }
+            }
+        }
+
+        private bool SendBattleSceneSync(BattleSceneSyncPacket packet)
+        {
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(256);
+            try
+            {
+                var writer = new PacketWriter(buffer);
+                packet.Serialize(ref writer);
+                return SendBuffer(buffer, writer.Position);
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+            }
+        }
+
         /// <summary>
         /// Called every frame from Update() while a session is connected. On the host it
         /// periodically broadcasts the state of active BattleScene arenas in the current
@@ -112,21 +211,28 @@ namespace SilksongCoop.Mod.State
             {
                 BossCoopService.Tick();
                 BossArenaDoorSync.Tick();
+                string activeScene = SceneManager.GetActiveScene().name ?? string.Empty;
+                EnsureWaveArenaRoom(activeScene);
                 if (_plugin?.SessionState?.IsHost != true)
                 {
                     FollowHostWaveArena();
+                    NotifyHostOfLocalBattleSceneStart();
                     return;
                 }
 
                 float now = Time.unscaledTime;
+                if (_battleSceneStartBroadcastPending)
+                {
+                    _battleSceneStartBroadcastPending = false;
+                    _nextBattleSceneSyncAt = 0f;
+                }
                 if (now < _nextBattleSceneSyncAt) return;
                 _nextBattleSceneSyncAt = now + BattleSceneSyncIntervalSeconds;
 
                 var scenes = UnityEngine.Object.FindObjectsByType<BattleScene>(FindObjectsSortMode.None);
                 if (scenes == null || scenes.Length == 0) return;
 
-                string sceneName = SceneManager.GetActiveScene().name;
-                if (sceneName == null) sceneName = string.Empty;
+                string sceneName = activeScene;
 
                 EnsureBattleSceneFields();
 
@@ -138,12 +244,16 @@ namespace SilksongCoop.Mod.State
                     ulong key = WorldObjectKey.ComputeFresh(scene.transform);
                     if (key == 0) continue;
 
+                    int sceneId = scene.GetInstanceID();
                     bool started = ReadPrivateBool(scene, _battleSceneStartedField);
                     bool completed = ReadPrivateBool(scene, _battleSceneCompletedField);
+                    if (started || completed) _battleSceneStartRequestedAt.Remove(sceneId);
+                    bool startRequested = !started && !completed && IsBattleSceneStartPending(scene, now);
 
                     // An idle arena that never ran (or was already finished in a prior visit)
-                    // has nothing to report.
-                    if (!started && !completed) continue;
+                    // has nothing to report; a start that is still in battleStartPause is
+                    // announced right away so the guest's arena starts together with the host's.
+                    if (!started && !completed && !startRequested) continue;
 
                     // An arena that was just completed is a won fight even when it has no boss
                     // catalog entry (key=''): let a player downed in it come back from the cocoon.
@@ -154,11 +264,12 @@ namespace SilksongCoop.Mod.State
                         BossCoopService.NotifyArenaWon(sceneName);
                     }
 
-                    byte flags = (byte)((started ? BattleSceneSyncPacket.FlagStarted : 0) |
+                    bool announcedStarted = started || startRequested;
+                    byte flags = (byte)((announcedStarted ? BattleSceneSyncPacket.FlagStarted : 0) |
                                         (completed ? BattleSceneSyncPacket.FlagCompleted : 0));
-                    int wave = scene.currentWave;
-                    int enemies = scene.currentEnemies;
-                    int toNext = scene.enemiesToNext;
+                    int wave = Math.Max(0, scene.currentWave);
+                    int enemies = Math.Max(0, scene.currentEnemies);
+                    int toNext = Math.Max(0, scene.enemiesToNext);
 
                     bool changed = true;
                     if (_battleSceneLastSent.TryGetValue(key, out var last))
@@ -185,19 +296,7 @@ namespace SilksongCoop.Mod.State
                         EnemiesToNext = toNext
                     };
 
-                    bool sent = false;
-                    byte[] buffer = ArrayPool<byte>.Shared.Rent(256);
-                    try
-                    {
-                        var writer = new PacketWriter(buffer);
-                        packet.Serialize(ref writer);
-                        sent = SendBuffer(buffer, writer.Position);
-                    }
-                    finally
-                    {
-                        ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
-                    }
-
+                    bool sent = SendBattleSceneSync(packet);
                     if (!sent) continue;
 
                     _battleSceneLastSent[key] = new BattleSceneLastSent
@@ -231,11 +330,16 @@ namespace SilksongCoop.Mod.State
             try
             {
                 var session = _plugin?.SessionState;
-                if (session?.IsConnected != true || session.IsHost == true) return;
+                if (session?.IsConnected != true) return;
+
+                bool isHost = session.IsHost == true;
+                if (!isHost && session.RemotePeerId.HasValue && sender != session.RemotePeerId.Value) return;
 
                 string active = SceneManager.GetActiveScene().name ?? string.Empty;
                 if (!string.Equals(packet.SceneName ?? string.Empty, active, StringComparison.Ordinal)) return;
                 if (packet.BattleKey == 0) return;
+
+                EnsureWaveArenaRoom(active);
 
                 BattleScene? target = null;
                 var scenes = UnityEngine.Object.FindObjectsByType<BattleScene>(FindObjectsSortMode.None);
@@ -258,6 +362,28 @@ namespace SilksongCoop.Mod.State
                 if (target == null) return;
 
                 EnsureBattleSceneFields();
+
+                if (isHost)
+                {
+                    // A guest walked into / started a wave arena on its own: start the same arena
+                    // on the host so the host becomes the authoritative wave source for both sides.
+                    if ((packet.Flags & BattleSceneSyncPacket.FlagStarted) == 0) return;
+                    if (ReadPrivateBool(target, _battleSceneStartedField)) return;
+                    if (ReadPrivateBool(target, _battleSceneCompletedField)) return;
+                    float hostNow = Time.unscaledTime;
+                    if (IsBattleSceneStartPending(target, hostNow)) return;
+                    try
+                    {
+                        target.StartBattle();
+                        SyncDiagnostics.Note("[BattleScene] guest started battle -> host StartBattle()");
+                    }
+                    catch (Exception ex)
+                    {
+                        WarnBattleSceneSyncThrottled($"[BattleSceneSync] host start from guest failed: {ex.Message}");
+                    }
+                    return;
+                }
+
                 bool localCompleted = ReadPrivateBool(target, _battleSceneCompletedField);
 
                 bool hostStarted = (packet.Flags & BattleSceneSyncPacket.FlagStarted) != 0;
@@ -276,6 +402,7 @@ namespace SilksongCoop.Mod.State
                     BossCoopService.NotifyArenaWon(active);
                     if (!localCompleted)
                     {
+                        _battleSceneStartRequestedAt.Remove(currentId);
                         target.DoEndBattle();
                         SyncDiagnostics.BattleSnapshotsApplied++;
                         SyncDiagnostics.Note("[BattleScene] host completed battle -> DoEndBattle()");
@@ -285,24 +412,21 @@ namespace SilksongCoop.Mod.State
 
                 if (hostStarted && !localCompleted)
                 {
-                    bool localStarted = ReadPrivateBool(target, _battleSceneStartedField);
-                    if (!localStarted)
-                    {
-                        // Wave arenas start together: the guest starts its own arena when the host's
-                        // started, as soon as its hero can trigger it (bounded by the 5 s hold that
-                        // BossCoopService applies to the walk-in).
-                        bool canStart = LocalHeroCanStartArena(target);
-                        if (canStart)
-                        {
-                            target.StartBattle();
-                            SyncDiagnostics.Note("[BattleScene] host started battle -> local StartBattle()");
-                        }
-                    }
-
+                    // Record the host wave before starting the local arena so the guest start
+                    // notification does not echo back to the host and FollowHostWaveArena sees it.
                     if (arenaPath != null && packet.CurrentWave >= 0)
                     {
                         if (!_hostArenaWave.TryGetValue(arenaPath, out int known) || packet.CurrentWave > known)
                             _hostArenaWave[arenaPath] = packet.CurrentWave;
+                    }
+
+                    bool localStarted = ReadPrivateBool(target, _battleSceneStartedField);
+                    if (!localStarted)
+                    {
+                        // Wave arenas start together: the guest starts its own arena as soon as the
+                        // host's started and its hero can play (no trigger-collider overlap required).
+                        if (TryStartArenaFromHost(target, Time.unscaledTime))
+                            SyncDiagnostics.Note("[BattleScene] host started battle -> local StartBattle()");
                     }
 
                     int newWave = Math.Max(0, packet.CurrentWave);
@@ -310,6 +434,9 @@ namespace SilksongCoop.Mod.State
                     int newToNext = Math.Max(0, packet.EnemiesToNext);
                     // The wave index/enemy counters are mirrored for the HUD; the actual wave bodies
                     // are started by FollowHostWaveArena so each wave comes out for everyone.
+                    // currentWave itself is not mirrored: FollowHostWaveArena uses it to know which
+                    // local wave actually started, and writing the host's index ahead of the local
+                    // StartWave would skip spawning intermediate waves.
                     bool changed = target.currentEnemies != newEnemies ||
                                    target.enemiesToNext != newToNext ||
                                    target.currentWave != newWave;
@@ -328,15 +455,76 @@ namespace SilksongCoop.Mod.State
             }
         }
 
+        /// <summary>
+        /// Guest-side: while a local wave arena runs before the host has taken over, tell the
+        /// host about it so the host starts the same arena and both sides see the same waves.
+        /// </summary>
+        private void NotifyHostOfLocalBattleSceneStart()
+        {
+            try
+            {
+                var session = _plugin?.SessionState;
+                if (session?.IsConnected != true || session.IsHost == true) return;
+                float now = Time.unscaledTime;
+                if (now < _nextGuestStartNotifyAt) return;
+                _nextGuestStartNotifyAt = now + GuestStartNotifyIntervalSeconds;
+
+                var scenes = UnityEngine.Object.FindObjectsByType<BattleScene>(FindObjectsSortMode.None);
+                if (scenes == null || scenes.Length == 0) return;
+                EnsureBattleSceneFields();
+                string sceneName = SceneManager.GetActiveScene().name ?? string.Empty;
+
+                for (int i = 0; i < scenes.Length; i++)
+                {
+                    var battle = scenes[i];
+                    if (battle == null) continue;
+                    int id = battle.GetInstanceID();
+                    bool started = ReadPrivateBool(battle, _battleSceneStartedField);
+                    if (started) _battleSceneStartRequestedAt.Remove(id);
+                    bool startRequested = !started && IsBattleSceneStartPending(battle, now);
+                    if (!started && !startRequested) continue;
+                    if (ReadPrivateBool(battle, _battleSceneCompletedField)) continue;
+
+                    string path = PathOfTransform(battle.transform);
+                    if (_hostArenaWave.ContainsKey(path)) continue;
+                    ulong key = WorldObjectKey.ComputeFresh(battle.transform);
+                    if (key == 0) continue;
+
+                    var packet = new BattleSceneSyncPacket
+                    {
+                        Header = new PacketHeader(PacketType.BattleSceneSync, WorldChannel, ++_packetSequence, NetworkClock.NowMs),
+                        BattleKey = key,
+                        SceneName = sceneName,
+                        Flags = BattleSceneSyncPacket.FlagStarted,
+                        CurrentWave = Math.Max(0, battle.currentWave),
+                        CurrentEnemies = Math.Max(0, battle.currentEnemies),
+                        EnemiesToNext = Math.Max(0, battle.enemiesToNext)
+                    };
+                    if (SendBattleSceneSync(packet))
+                    {
+                        SyncDiagnostics.Note(
+                            $"[BattleScene] guest started arena key={key} scene='{sceneName}' -> host");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                WarnBattleSceneSyncThrottled($"[BattleSceneSync] NotifyHostOfLocalBattleSceneStart failed: {ex.Message}");
+            }
+        }
+
         private void ClearBattleSceneSyncState()
         {
             _battleSceneLastSent.Clear();
             _hostArenaWave.Clear();
             _waveArenaProgress.Clear();
             _hostArenaFlags.Clear();
+            _battleSceneStartRequestedAt.Clear();
             _waveArenaRoom = string.Empty;
             _nextBattleSceneSyncAt = 0f;
             _nextWaveArenaLookAt = 0f;
+            _nextGuestStartNotifyAt = 0f;
+            _battleSceneStartBroadcastPending = false;
         }
 
         /// <summary>
@@ -353,14 +541,7 @@ namespace SilksongCoop.Mod.State
                 _nextWaveArenaLookAt = now + WaveArenaLookIntervalSeconds;
 
                 string room = SceneManager.GetActiveScene().name ?? string.Empty;
-                if (!string.Equals(room, _waveArenaRoom, StringComparison.Ordinal))
-                {
-                    _waveArenaRoom = room;
-                    _hostArenaWave.Clear();
-                    _waveArenaProgress.Clear();
-                    _hostArenaFlags.Clear();
-                    return;
-                }
+                EnsureWaveArenaRoom(room);
                 if (_hostArenaWave.Count == 0) return;
 
                 BattleScene[]? scenes;
@@ -387,11 +568,17 @@ namespace SilksongCoop.Mod.State
                         continue;
                     }
 
+                    int id = battle.GetInstanceID();
                     bool started = ReadPrivateBool(battle, _battleSceneStartedField);
                     bool completed = ReadPrivateBool(battle, _battleSceneCompletedField);
-                    if (completed) continue;
+                    if (completed)
+                    {
+                        _battleSceneStartRequestedAt.Remove(id);
+                        continue;
+                    }
+                    if (started) _battleSceneStartRequestedAt.Remove(id);
+                    if (!started && IsBattleSceneStartPending(battle, now)) continue;
 
-                    int id = battle.GetInstanceID();
                     if (!_waveArenaProgress.TryGetValue(id, out var progress))
                     {
                         progress = new WaveArenaProgress();
@@ -408,9 +595,11 @@ namespace SilksongCoop.Mod.State
                     var step = ArenaSyncRule.WaveStep(started, completed, kicked, hostWave, canStart, pending, battle.waves.Count);
                     if (step == ArenaSyncStep.Start)
                     {
-                        battle.StartBattle();
-                        progress.Kicked = 0;
-                        SyncDiagnostics.Note($"[WaveArena] followed host start path='{path}'");
+                        if (TryStartArenaFromHost(battle, now))
+                        {
+                            progress.Kicked = 0;
+                            SyncDiagnostics.Note($"[WaveArena] followed host start path='{path}'");
+                        }
                     }
                     else if (step == ArenaSyncStep.Wave)
                     {
@@ -461,24 +650,16 @@ namespace SilksongCoop.Mod.State
             }
         }
 
+        /// <summary>
+        /// Guest readiness for a host-driven arena start. The trigger-collider overlap is NOT required:
+        /// the host's fight has already started and the guest must join from wherever it stands in the
+        /// room, otherwise a player standing next to the trigger could never start the fight.
+        /// </summary>
         private static bool LocalHeroCanStartArena(BattleScene battle)
         {
+            if (battle == null) return false;
             var hero = HeroController.SilentInstance;
-            if (hero == null || !hero.isHeroInPosition) return false;
-
-            var box = battle.GetComponent<BoxCollider2D>();
-            var polygon = battle.GetComponent<PolygonCollider2D>();
-            bool hasBox = box != null && box.enabled && box.isTrigger;
-            bool hasPoly = polygon != null && polygon.enabled && polygon.isTrigger;
-            if (!hasBox && !hasPoly) return true;
-
-            foreach (var collider in hero.GetComponents<Collider2D>())
-            {
-                if (collider == null || !collider.enabled) continue;
-                if (hasBox && box!.Distance(collider).isOverlapped) return true;
-                if (hasPoly && polygon!.Distance(collider).isOverlapped) return true;
-            }
-            return false;
+            return hero != null && hero.isHeroInPosition;
         }
 
         private static string PathOfTransform(Transform t)

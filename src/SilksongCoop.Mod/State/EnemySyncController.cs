@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using HarmonyLib;
 using HutongGames.PlayMaker;
+using SilksongCoop.Core.Coop;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Progression;
 using SilksongCoop.Core.Protocol;
@@ -1936,6 +1937,13 @@ namespace SilksongCoop.Mod.State
                 int id = healthManager.GetInstanceID();
                 if (_bossSyncTargetCache.TryGetValue(id, out bool cached)) return cached;
                 bool result = IsBossLikeHeuristic(healthManager);
+                // BattleWave marks every arena wave enemy ignorePersistence, which made the
+                // heuristic treat regular wave mobs as bosses: their FSM events were relayed
+                // to the guest before its wave spawned and guest kill claims needed host boss
+                // damage proof, so waves desynced/stalled. Catalogued bosses that happen to
+                // live in a wave (Moss Mother, Crawfather) stay boss targets.
+                if (result && IsWaveArenaEnemy(healthManager) && !IsCatalogBoss(healthManager))
+                    result = false;
                 _bossSyncTargetCache[id] = result;
                 return result;
             }
@@ -1943,6 +1951,36 @@ namespace SilksongCoop.Mod.State
             {
                 return false;
             }
+        }
+
+        private static bool IsWaveArenaEnemy(HealthManager healthManager)
+        {
+            if (healthManager == null) return false;
+            try { return healthManager.GetComponentInParent<BattleWave>(true) != null; }
+            catch { return false; }
+        }
+
+        private static bool IsCatalogBoss(HealthManager healthManager)
+        {
+            if (healthManager == null) return false;
+            try
+            {
+                string scene = healthManager.gameObject.scene.name;
+                var entries = BossCatalog.FindAllByScene(scene);
+                if (entries.Count == 0) return false;
+                Transform? t = healthManager.transform;
+                for (int depth = 0; depth < 3 && t != null; depth++)
+                {
+                    string name = t.name;
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        if (entries[i].IsBossObject(name)) return true;
+                    }
+                    t = t.parent;
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static bool IsBossLikeHeuristic(HealthManager healthManager)

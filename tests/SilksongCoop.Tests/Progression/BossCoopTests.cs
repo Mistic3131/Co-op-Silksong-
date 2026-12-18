@@ -89,6 +89,82 @@ namespace SilksongCoop.Tests.Progression
             Assert.Equal(120, moss.BaseHpFor(null));
         }
 
+        [Fact]
+        public void Catalog_RoomArenas_UseNearBossArea_WhileTriggerArenasStayTriggers()
+        {
+            var nearBossKeys = new[]
+            {
+                "bellBeast", "skullKing", "lace", "antTrapper", "farFieldsGuard", "widow", "phantom"
+            };
+            foreach (var key in nearBossKeys)
+            {
+                var entry = BossCatalog.FindByKey(key);
+                Assert.NotNull(entry);
+                Assert.Equal(BossAreaKind.NearBoss, entry!.Area.Kind);
+                Assert.True(entry.Area.Radius > 0f);
+                Assert.Equal(BossAreaInfo.DefaultNearBossRadius, entry.Area.Radius);
+            }
+
+            var triggerKeys = new[]
+            {
+                "mossMother", "dockForemen", "fourthChorus", "savageBeastfly",
+                "moorwing", "crawfather", "sisterSplinter", "lastJudge"
+            };
+            foreach (var key in triggerKeys)
+            {
+                var entry = BossCatalog.FindByKey(key);
+                Assert.NotNull(entry);
+                Assert.Equal(BossAreaKind.Trigger, entry!.Area.Kind);
+                Assert.NotEmpty(entry.Area.Objects);
+            }
+            Assert.Equal(new[] { "Battle Scene" }, BossCatalog.FindByKey("mossMother")!.Area.Objects);
+            Assert.Equal(new[] { "Needolin Range", "Refight Range" }, BossCatalog.FindByKey("lastJudge")!.Area.Objects);
+        }
+
+        [Fact]
+        public void BossAreaRule_FallsBackToRoomOnlyWhenTheAnchorIsUnresolved()
+        {
+            var near = BossCatalog.FindByKey("lace")!.Area;
+            Assert.True(BossAreaRule.IsInside(near, anchorResolved: true, insideAnchor: true));
+            Assert.False(BossAreaRule.IsInside(near, anchorResolved: true, insideAnchor: false));
+            Assert.True(BossAreaRule.IsInside(near, anchorResolved: false, insideAnchor: false));
+
+            var trigger = BossCatalog.FindByKey("mossMother")!.Area;
+            Assert.True(BossAreaRule.IsInside(trigger, anchorResolved: true, insideAnchor: true));
+            Assert.False(BossAreaRule.IsInside(trigger, anchorResolved: true, insideAnchor: false));
+            Assert.True(BossAreaRule.IsInside(trigger, anchorResolved: false, insideAnchor: false));
+
+            var room = new BossAreaInfo(BossAreaKind.Room, Array.Empty<string>());
+            Assert.True(BossAreaRule.IsInside(room, anchorResolved: false, insideAnchor: false));
+
+            Assert.True(BossAreaRule.IsWithinProximity(0f, 0f, 22f));
+            Assert.True(BossAreaRule.IsWithinProximity(22f, 0f, 22f));
+            Assert.False(BossAreaRule.IsWithinProximity(22.1f, 0f, 22f));
+            Assert.True(BossAreaRule.IsWithinProximity(3f, 4f, 5f));
+            Assert.False(BossAreaRule.IsWithinProximity(3f, 4.1f, 5f));
+            Assert.False(BossAreaRule.IsWithinProximity(0f, 0f, 0f));
+        }
+
+        [Fact]
+        public void ArenaSyncRule_PendingLocalStart_SuppressesBothStartAndNextWave()
+        {
+            Assert.Equal(ArenaSyncStep.None,
+                ArenaSyncRule.WaveStep(started: false, completed: false, kicked: -1, hostWave: 0, canStart: true,
+                    pending: true, waveCount: 3));
+            Assert.Equal(ArenaSyncStep.None,
+                ArenaSyncRule.WaveStep(started: false, completed: false, kicked: -1, hostWave: 2, canStart: true,
+                    pending: true, waveCount: 3));
+            Assert.Equal(ArenaSyncStep.None,
+                ArenaSyncRule.WaveStep(started: true, completed: false, kicked: 0, hostWave: 2, canStart: true,
+                    pending: true, waveCount: 3));
+            Assert.Equal(ArenaSyncStep.Wave,
+                ArenaSyncRule.WaveStep(started: true, completed: false, kicked: 0, hostWave: 2, canStart: true,
+                    pending: false, waveCount: 3));
+            Assert.Equal(ArenaSyncStep.None,
+                ArenaSyncRule.WaveStep(started: true, completed: false, kicked: 0, hostWave: 3, canStart: true,
+                    pending: false, waveCount: 3));
+        }
+
         [Theory]
         [InlineData(1, 50, 0, 100)]
         [InlineData(2, 50, 0, 150)]

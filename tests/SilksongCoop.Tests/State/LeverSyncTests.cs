@@ -103,13 +103,114 @@ namespace SilksongCoop.Tests
             Assert.Contains("TryStartLeverExecute(lever, LeverExecuteMethod)", world);
             Assert.Contains("ReadBoolComponentField(lever, typeof(Lever), \"doesNotActivate\")", world);
             Assert.Contains("StateRevision = transientPulse ? WorldEventPacket.TransientLeverRevision : 0u", world);
-            Assert.Contains("if (!transientPulse) RecordCosmeticHistory(packet);", world);
+            Assert.Contains("bool repeatableCosmetic = transientPulse || eventType == WorldEventType.GateClosed;", world);
+            Assert.Contains("if (!repeatableCosmetic) RecordCosmeticHistory(packet);", world);
             Assert.Contains("bool transient = packet.IsTransientLeverPulse;", world);
-            Assert.Contains("if (!transient && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))", world);
-            Assert.Contains("else if (!transient)", world);
-            Assert.Contains("if (!pair.Value.IsTransientLeverPulse) RecordCosmeticHistory(pair.Value);", world);
-            Assert.Contains("if (!transient) RecordCosmeticHistory(packet);", world);
+            Assert.Contains("bool repeatable = transient || packet.EventType == WorldEventType.GateClosed;", world);
+            Assert.Contains("if (!repeatable && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))", world);
+            Assert.Contains("else if (!repeatable)", world);
+            Assert.Contains("if (!pair.Value.IsNonHistoryLeverEvent) RecordCosmeticHistory(pair.Value);", world);
+            Assert.Contains("if (!repeatable) RecordCosmeticHistory(packet);", world);
             Assert.Contains("StateRevision = packet.StateRevision", world);
+        }
+
+        [Fact]
+        public void WorldEventPacket_LeverStateActions_UseExistingLeverActivatedPacket()
+        {
+            uint[] revisions =
+            {
+                WorldEventPacket.LeverInertOnRevision,
+                WorldEventPacket.LeverInertOffRevision,
+                WorldEventPacket.LeverInertAnimOnRevision,
+                WorldEventPacket.LeverInertAnimOffRevision,
+                WorldEventPacket.JoinedLeversActivateRevision,
+                WorldEventPacket.JoinedLeversForceActivateRevision,
+                WorldEventPacket.JoinedLeversResetRevision,
+                WorldEventPacket.JoinedLeversForceResetRevision,
+                WorldEventPacket.JoinedLeversPlayHitAnimRevision
+            };
+
+            byte[] buffer = new byte[160];
+            foreach (uint revision in revisions)
+            {
+                var packet = new WorldEventPacket
+                {
+                    Header = new PacketHeader(PacketType.WorldEvent, 4, 12, 123),
+                    ObjectKey = 0x1234567890ABCDEFUL,
+                    OriginScene = "Song_20b",
+                    EventType = WorldEventType.LeverActivated,
+                    StateRevision = revision,
+                    OriginPeerId = 76561198000000003UL
+                };
+
+                Assert.True(packet.IsLeverStateAction, $"revision {revision} must be a lever state action");
+                Assert.False(packet.IsTransientLeverPulse, $"revision {revision} must not be a one-shot pulse");
+                Assert.True(packet.IsNonHistoryLeverEvent);
+                Assert.True(PacketValidator.ValidateWorldEvent(packet));
+
+                var writer = new PacketWriter(buffer);
+                packet.Serialize(ref writer);
+                var reader = new PacketReader(writer.WrittenSpan);
+                var roundtrip = WorldEventPacket.Deserialize(ref reader);
+                Assert.Equal(revision, roundtrip.StateRevision);
+                Assert.True(roundtrip.IsLeverStateAction);
+            }
+
+            WorldEventPacket Make(WorldEventType type, uint revision) => new()
+            {
+                ObjectKey = 1,
+                OriginScene = "Room",
+                EventType = type,
+                StateRevision = revision,
+                OriginPeerId = 1
+            };
+
+            Assert.False(Make(WorldEventType.LeverActivated, 0).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.LeverActivated, 1).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.LeverActivated, 11).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.GateOpened, WorldEventPacket.JoinedLeversResetRevision).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.LeverActivated, 0).IsNonHistoryLeverEvent);
+            Assert.True(Make(WorldEventType.LeverActivated, 1).IsNonHistoryLeverEvent);
+        }
+
+        [Fact]
+        public void ScriptedLeverStateHooks_BroadcastAndApplyGroupState()
+        {
+            string hooks = ReadRepoFile("src/SilksongCoop.Mod/Hooks/WorldSyncHooks.cs");
+            Assert.Contains("public static void PostfixLeverSetActivatedInert(Lever __instance, bool value)", hooks);
+            Assert.Contains("public static void PostfixLeverSetActivatedInertWithAnim(Lever __instance, bool value)", hooks);
+            Assert.Contains("public static void PrefixJoinedLeversMethod()", hooks);
+            Assert.Contains("public static void PostfixJoinedLeversMethod(JoinedLevers __instance, MethodBase __originalMethod)", hooks);
+            Assert.Contains("nameof(JoinedLevers.SetLeversActivated) => WorldEventPacket.JoinedLeversActivateRevision", hooks);
+            Assert.Contains("nameof(JoinedLevers.ForceActivateLevers) => WorldEventPacket.JoinedLeversForceActivateRevision", hooks);
+            Assert.Contains("nameof(JoinedLevers.ResetLevers) => WorldEventPacket.JoinedLeversResetRevision", hooks);
+            Assert.Contains("nameof(JoinedLevers.ForceResetLevers) => WorldEventPacket.JoinedLeversForceResetRevision", hooks);
+            Assert.Contains("nameof(JoinedLevers.PlayHitAnim) => WorldEventPacket.JoinedLeversPlayHitAnimRevision", hooks);
+            Assert.Contains("if (name == nameof(JoinedLevers.ResetLevers) &&", hooks);
+            Assert.Contains("ReadBoolField(__instance, typeof(JoinedLevers), \"isForced\")", hooks);
+            Assert.Contains("if (_leverHitDepth > 0 || _joinedLeversCallDepth > 0) return;", hooks);
+            Assert.Contains("OnLocalLeverStateEvent(lever.transform, revision)", hooks);
+            Assert.Contains("InstallExtraHook(AccessTools.Method(typeof(Lever), \"SetActivatedInert\", new[] { typeof(bool) }),", hooks);
+            Assert.Contains("InstallExtraHook(AccessTools.Method(typeof(Lever), nameof(Lever.Hit)),", hooks);
+            Assert.Contains("null, null, nameof(FinalizeLeverHit));", hooks);
+
+            string world = ReadRepoFile("src/SilksongCoop.Mod/State/EnemySyncController.World.cs");
+            Assert.Contains("public void OnLocalLeverStateEvent(Transform? transform, uint revision)", world);
+            Assert.Contains("if (packet.IsLeverStateAction) return ApplyLeverStateAction(packet);", world);
+            Assert.Contains("private bool ApplyLeverStateAction(WorldEventPacket packet)", world);
+            Assert.Contains("lever.SetActivatedInertWithAnim(value);", world);
+            Assert.Contains("lever.SetActivatedInert(value);", world);
+            Assert.Contains("group.SetLeversActivated();", world);
+            Assert.Contains("group.ForceActivateLevers();", world);
+            Assert.Contains("group.ResetLevers();", world);
+            Assert.Contains("group.ForceResetLevers();", world);
+            Assert.Contains("group.PlayHitAnim();", world);
+            Assert.Contains("StateRevision = revision,", world);
+            Assert.Contains("if (eventType == WorldEventType.LeverActivated && !transientPulse &&", world);
+            Assert.Contains("IsPersistentLeverTarget(transform))", world);
+            Assert.Contains("if (packet.EventType == WorldEventType.LeverActivated && !packet.IsNonHistoryLeverEvent &&", world);
+            Assert.Contains("FindPersistentLeverTarget(packet) != null)", world);
+            Assert.Contains("private static bool IsPersistentLeverTarget(Transform? transform)", world);
         }
 
         private static string ReadRepoFile(string relativePath)

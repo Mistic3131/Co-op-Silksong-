@@ -38,6 +38,7 @@ namespace SilksongCoop.Mod.State
         private const float PeerPresenceStaleSeconds = 3f;
         private const float PendingGoLifetimeSeconds = 5f;
         private const float WarnIntervalSeconds = 5f;
+        private const float RecentGoSeconds = 5f;
 
         private struct PeerInfo
         {
@@ -105,6 +106,9 @@ namespace SilksongCoop.Mod.State
         private static BossCoopPacket _pendingGo;
         private static bool _hasPendingGo;
         private static float _pendingGoAt;
+        private static string _recentGoScene = string.Empty;
+        private static string _recentGoKey = string.Empty;
+        private static float _recentGoAt;
 
         private static float Now => Time.unscaledTime;
 
@@ -187,6 +191,9 @@ namespace SilksongCoop.Mod.State
             _hasSyncedPercent = false;
             _syncedPercent = 100;
             _hasPendingGo = false;
+            _recentGoScene = string.Empty;
+            _recentGoKey = string.Empty;
+            _recentGoAt = 0f;
             _lastPresenceSignature = string.Empty;
             _lastPresenceSentAt = 0f;
             CoopBossFight.Reset();
@@ -255,6 +262,9 @@ namespace SilksongCoop.Mod.State
             ScaledHp.Clear();
             WaveHold.Reset();
             _hasPendingGo = false;
+            _recentGoScene = string.Empty;
+            _recentGoKey = string.Empty;
+            _recentGoAt = 0f;
             if (_holding && !string.Equals(_holdScene, scene, StringComparison.Ordinal))
             {
                 ClearHold();
@@ -312,6 +322,15 @@ namespace SilksongCoop.Mod.State
 
             if (!_hostGateActive) return;
 
+            // A gate opened for a guest hold (or a stale presence packet) must not stay active after
+            // nobody holds that start any more; otherwise the host would sit in the wait gate forever.
+            if (!_holding && !AnyPeerHolding(_hostGateScene, _hostGateKey, now))
+            {
+                ClearGate();
+                WaitTracker.Reset();
+                return;
+            }
+
             if (_hostGateIsWave)
             {
                 TickWaveGate(session, scene, now, total);
@@ -342,7 +361,8 @@ namespace SilksongCoop.Mod.State
                     var peer = remote[i];
                     bool inArena = false;
                     if (Peers.TryGetValue(peer.Value, out var info) && now - info.LastSeen <= PeerPresenceStaleSeconds &&
-                        string.Equals(info.SceneName, _hostGateScene, StringComparison.Ordinal) && info.InArena)
+                        string.Equals(info.SceneName, _hostGateScene, StringComparison.Ordinal) &&
+                        string.Equals(info.BossKey, entry.Key, StringComparison.Ordinal) && info.InArena)
                     {
                         inArena = true;
                     }
@@ -438,7 +458,10 @@ namespace SilksongCoop.Mod.State
             if (_holding)
             {
                 key = string.IsNullOrEmpty(_holdKey) ? ArenaKey : _holdKey;
-                if (_holdingIsWaveArena) inArena = true;
+                if (_holdingIsWaveArena)
+                    inArena = ArenaPresenceProbe.IsHeroInAnyBattleSceneTrigger();
+                else if (_holdEntry != null)
+                    inArena = ArenaPresenceProbe.IsHeroInArena(_holdEntry, scene);
             }
 
             string signature = scene + "|" + key + "|" + (inArena ? "1" : "0") + "|" + (_holding ? "1" : "0") + "|" +
@@ -488,6 +511,7 @@ namespace SilksongCoop.Mod.State
                     NotifyLocalStartWithoutHold(entry, scene, total);
                     return false;
                 }
+                if (HasRecentGo(scene, entry.Key)) return false;
                 if (_holding) return true;
 
                 BeginHold(entry.Key, scene, null, pm, eventName, false, 0, entry);
@@ -529,6 +553,7 @@ namespace SilksongCoop.Mod.State
                         NotifyLocalStartWithoutHold(entry, activeScene, total);
                         return false;
                     }
+                    if (HasRecentGo(activeScene, entry.Key)) return false;
                     if (_holding) return true;
 
                     ulong key = 0;
@@ -598,6 +623,69 @@ namespace SilksongCoop.Mod.State
             _syncedPlayers = (ushort)Math.Min(BossCoopPacket.MaxPlayers, total);
             ApplyScalingToActiveBoss(entry, percent);
             NotifyStartedOnce(entry.Key, scene);
+        }
+
+        /// <summary>
+        /// Starts a BattleScene whose fight the host already started (guest-side state sync). Bypasses the
+        /// wait-for-all hold and clears a pending local hold for the same arena, so a guest never stays stuck
+        /// waiting for a host Go that was already sent before its own walk-in.
+        /// </summary>
+        internal static void StartBattleFromHostSync(BattleScene? scene)
+        {
+            if (scene == null) return;
+            try
+            {
+                string activeScene = SceneManager.GetActiveScene().name ?? string.Empty;
+                string objectName = scene.gameObject != null ? scene.gameObject.name : "Battle Scene";
+                var entry = BossCatalog.FindByBattleScene(activeScene, objectName);
+                if (_holding && (ReferenceEquals(_heldBattleScene, scene) ||
+                    string.Equals(_holdScene, activeScene, StringComparison.Ordinal)))
+                {
+                    ClearHold();
+                }
+                var session = SilksongCoopPlugin.Instance?.SessionState;
+                if (entry != null && session?.IsConnected == true)
+                {
+                    OnBattleSceneStarting(scene);
+                }
+                bool wasReplaying = _replayingGo;
+                _replayingGo = true;
+                try
+                {
+                    scene.StartBattle();
+                }
+                finally
+                {
+                    _replayingGo = wasReplaying;
+                }
+            }
+            catch (Exception ex)
+            {
+                WarnThrottled($"{Prefix} remote start failed: {ex.Message}");
+            }
+        }
+
+        private static bool HasRecentGo(string scene, string key)
+        {
+            if (_recentGoAt <= 0f || Now - _recentGoAt > RecentGoSeconds) return false;
+            string active = SceneManager.GetActiveScene().name ?? string.Empty;
+            return string.Equals(_recentGoScene, scene, StringComparison.Ordinal) &&
+                   string.Equals(_recentGoKey, key, StringComparison.Ordinal) &&
+                   string.Equals(scene, active, StringComparison.Ordinal);
+        }
+
+        private static bool AnyPeerHolding(string scene, string key, float now)
+        {
+            foreach (var pair in Peers)
+            {
+                var info = pair.Value;
+                if (now - info.LastSeen > PeerPresenceStaleSeconds) continue;
+                if (!info.Holding) continue;
+                if (!string.Equals(info.SceneName, scene, StringComparison.Ordinal)) continue;
+                if (!string.Equals(info.BossKey, key, StringComparison.Ordinal)) continue;
+                return true;
+            }
+            return false;
         }
 
         private static void BeginHold(string key, string scene, BattleScene? battleScene, PlayMakerFSM? fsm,
@@ -1058,6 +1146,10 @@ namespace SilksongCoop.Mod.State
             SilksongCoopPlugin.LogInfo(
                 $"{Prefix} GO key='{key}' scene='{scene}' players={packet.PlayerCount} hp={percent}% battleKey={packet.BattleKey}");
 
+            _recentGoScene = scene;
+            _recentGoKey = key;
+            _recentGoAt = Now;
+
             if (!isArena)
             {
                 _syncedPercent = (ushort)percent;
@@ -1203,7 +1295,8 @@ namespace SilksongCoop.Mod.State
                 for (int i = 0; i < entries.Count; i++)
                 {
                     var e = entries[i];
-                    if (e.Area.Kind == BossAreaKind.Trigger && ArenaPresenceProbe.HeroOverlapsArenaTrigger(e))
+                    if (e.Area.Kind == BossAreaKind.Room) continue;
+                    if (ArenaPresenceProbe.HeroOverlapsArenaTrigger(e))
                     {
                         chosen = e;
                         break;
@@ -1214,6 +1307,13 @@ namespace SilksongCoop.Mod.State
                     for (int i = 0; i < entries.Count; i++)
                     {
                         if (entries[i].Area.Kind == BossAreaKind.Room) { chosen = entries[i]; break; }
+                    }
+                }
+                if (chosen == null)
+                {
+                    for (int i = 0; i < entries.Count; i++)
+                    {
+                        if (entries[i].Area.Kind == BossAreaKind.NearBoss) { chosen = entries[i]; break; }
                     }
                 }
                 if (chosen == null) chosen = entries[0];

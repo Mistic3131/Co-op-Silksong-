@@ -159,7 +159,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void OnSessionStarted(bool isHost)
         {
-            bool wasActive = _downed || _watchActive;
+            bool wasActive = _downed || _watchActive || _heroHeld;
             bool wasWatch = _watchActive;
             _host = isHost;
             _leavingToMenu = false;
@@ -172,12 +172,19 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 if (wasWatch) SilksongCoopPlugin.Instance?.ReviveCoordinator?.ExitSpectatorMode();
                 var hero = HeroController.SilentInstance;
-                if (hero != null) RestoreHeroVisuals(hero);
+                if (hero != null && hero.gameObject != null)
+                {
+                    RestoreHeroVisuals(hero);
+                    // The death was suppressed while held: never leave the hero at 0 health (the
+                    // game's death catch would kill it on the next frame) or without invulnerability.
+                    EnsureAliveAfterRestore(hero, 0);
+                }
                 var death = SilksongCoopPlugin.Instance?.DeathCoordinator;
                 if (death != null)
                 {
                     death.HoldSpectatingCountdown = false;
                     if (death.CurrentState == DeathState.Downed) death.LeaveDowned();
+                    else death.AbandonForSessionEnd();
                 }
             }
             catch (Exception ex)
@@ -428,7 +435,7 @@ namespace SilksongCoop.Mod.Coordinators
 
             if (_host)
             {
-                BroadcastNews(_rooms.Down(localId, RoomKey(sceneHash), UpPeersInRoom(), at.x, at.y));
+                BroadcastNews(_rooms.Down(localId, RoomKey(sceneHash), UpPeersInRoom(sceneHash), at.x, at.y));
             }
             else
             {
@@ -855,7 +862,7 @@ namespace SilksongCoop.Mod.Coordinators
                         SilksongCoopPlugin.LogInfo($"[Rebind] ignored a Down from player {senderId} right after their Freed");
                         break;
                     }
-                    var news = _rooms.Down(senderId, roomKey, UpPeersInRoom(), packet.X, packet.Y);
+                    var news = _rooms.Down(senderId, roomKey, UpPeersInRoom(packet.SceneHash), packet.X, packet.Y);
                     bool accepted = false;
                     foreach (var item in news) if (item.Kind == RebindCocoonKind.Down) accepted = true;
                     if (accepted)
@@ -910,6 +917,11 @@ namespace SilksongCoop.Mod.Coordinators
             foreach (var item in news)
             {
                 ApplyNewsLocally(item);
+                // The news belongs to the room the cocoon is in (RebindNews.Scene is that
+                // room's key = the scene hash string). The host may already be in another
+                // scene when it orders a guest's Done/Expired/Risen; LocalSceneHash() would
+                // put a foreign room on the wire.
+                int sceneHash = int.TryParse(item.Scene, out int eventHash) ? eventHash : LocalSceneHash();
                 SendRaw(new RebindCocoonPacket
                 {
                     Kind = (byte)item.Kind,
@@ -921,7 +933,7 @@ namespace SilksongCoop.Mod.Coordinators
                     X = item.X,
                     Y = item.Y,
                     WindowSeconds = item.Kind == RebindCocoonKind.Down ? CoopRules.RebindTimeSeconds : 0f,
-                    SceneHash = LocalSceneHash()
+                    SceneHash = sceneHash
                 });
             }
         }
@@ -1518,18 +1530,24 @@ namespace SilksongCoop.Mod.Coordinators
             return false;
         }
 
-        /// <summary>Peers that are up: the local player (when not down) and every remote peer not downed.</summary>
-        private List<ulong> UpPeersInRoom()
+        /// <summary>
+        /// Players that are up in the room of the down (<paramref name="sceneHash"/>): the local
+        /// player only when standing in that room, and every alive remote peer whose clone is in
+        /// it. Matches the <see cref="HasFriendUp"/> rule a downed client applies itself.
+        /// </summary>
+        private List<ulong> UpPeersInRoom(int sceneHash)
         {
             var result = new List<ulong>();
             var session = _sessionService.SessionState;
             if (session?.IsConnected != true) return result;
             ulong localId = LocalId();
-            if (!_downed && !_watchActive && localId != 0) result.Add(localId);
+            if (!_downed && !_watchActive && localId != 0 && LocalSceneHash() == sceneHash) result.Add(localId);
+            var cloneSpawner = SilksongCoopPlugin.Instance?.CloneSpawner;
             foreach (var peer in session.RemotePeerIds)
             {
                 if (!_deathCoordinator.IsRemotePeerAlive(peer)) continue;
                 if (_deathCoordinator.IsRemotePeerDowned(peer)) continue;
+                if (cloneSpawner != null && !cloneSpawner.IsRemoteInSameScene(peer)) continue;
                 result.Add(peer.Value);
             }
             return result;

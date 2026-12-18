@@ -17,7 +17,14 @@ namespace SilksongCoop.Core.Coop
         Room,
 
         /// <summary>Inside one of the arena trigger colliders counts.</summary>
-        Trigger
+        Trigger,
+
+        /// <summary>
+        /// Near the boss body counts: the hero must be within <see cref="BossAreaInfo.Radius"/> of one of the
+        /// entry's <see cref="BossEntry.BossObjects"/>; an unresolved/inactive boss object falls back to the
+        /// whole room so a renamed or hidden object can never block a fight forever.
+        /// </summary>
+        NearBoss
     }
 
     /// <summary>
@@ -74,13 +81,41 @@ namespace SilksongCoop.Core.Coop
     /// <summary>Arena bounds of a boss fight.</summary>
     public sealed class BossAreaInfo
     {
+        /// <summary>Default "near the boss" radius for arenas without an explicit trigger collider.</summary>
+        public const float DefaultNearBossRadius = 22f;
+
         public BossAreaKind Kind { get; }
         public string[] Objects { get; }
 
-        public BossAreaInfo(BossAreaKind kind, string[] objects)
+        /// <summary>Proximity radius used by <see cref="BossAreaKind.NearBoss"/> (world units).</summary>
+        public float Radius { get; }
+
+        public BossAreaInfo(BossAreaKind kind, string[] objects, float radius = DefaultNearBossRadius)
         {
             Kind = kind;
             Objects = objects ?? Array.Empty<string>();
+            Radius = radius > 0f ? radius : DefaultNearBossRadius;
+        }
+    }
+
+    /// <summary>
+    /// Pure rules for boss arena membership. Trigger and NearBoss arenas share the same safe fallback:
+    /// when the scene anchor (trigger object / boss body) cannot be resolved, the whole room counts so
+    /// a renamed or inactive object can never block a fight forever.
+    /// </summary>
+    public static class BossAreaRule
+    {
+        public static bool IsInside(BossAreaInfo? area, bool anchorResolved, bool insideAnchor)
+        {
+            if (area == null) return false;
+            if (area.Kind == BossAreaKind.Room) return true;
+            return anchorResolved ? insideAnchor : true;
+        }
+
+        public static bool IsWithinProximity(float deltaX, float deltaY, float radius)
+        {
+            if (radius <= 0f) return false;
+            return deltaX * deltaX + deltaY * deltaY <= radius * radius;
         }
     }
 
@@ -320,7 +355,8 @@ namespace SilksongCoop.Core.Coop
         private static BossStartInfo Battle(string battleSceneObject = "Battle Scene") =>
             new BossStartInfo(BossFightKind.BattleScene, new[] { battleSceneObject }, string.Empty, Array.Empty<string>(), Array.Empty<string>());
 
-        private static BossAreaInfo Room() => new BossAreaInfo(BossAreaKind.Room, Array.Empty<string>());
+        private static BossAreaInfo NearBoss(float radius = BossAreaInfo.DefaultNearBossRadius) =>
+            new BossAreaInfo(BossAreaKind.NearBoss, Array.Empty<string>(), radius);
 
         private static BossAreaInfo Trigger(params string[] objects) => new BossAreaInfo(BossAreaKind.Trigger, objects);
 
@@ -345,14 +381,14 @@ namespace SilksongCoop.Core.Coop
                     new[] { "Bone_05" },
                     new[] { "Bone Beast" },
                     Fsm("Bone Beast", "Control", new[] { "Dormant" }, new[] { "BATTLE START" }),
-                    Room(), 150),
+                    NearBoss(), 150),
 
                 new BossEntry(
                     "skullKing", "Skull King", "skullKingDefeated",
                     new[] { "Bone_15" },
                     new[] { "Skull King" },
                     Fsm("Skull King", "Behaviour", new[] { "State Check", "In Roof" }, new[] { "WAKE" }),
-                    Room(), 450,
+                    NearBoss(), 450,
                     extraFlags: new[] { "skullKingDefeatedBlackThreaded" }),
 
                 new BossEntry(
@@ -360,7 +396,7 @@ namespace SilksongCoop.Core.Coop
                     new[] { "Bone_East_12" },
                     new[] { "Lace Boss1" },
                     Fsm("Lace Boss1", "Control", new[] { "Dormant" }, new[] { "ENTER" }),
-                    Room(), 250),
+                    NearBoss(), 250),
 
                 new BossEntry(
                     "dockForemen", "Dock Foremen", "defeatedDockForemen",
@@ -391,14 +427,14 @@ namespace SilksongCoop.Core.Coop
                     new[] { "Bone_East_18b" },
                     new[] { "Bone Hunter Trapper" },
                     Fsm("Boss Scene", "Control", new[] { "Wait For Bench Break" }, new[] { "BENCH BREAK" }),
-                    Room(), 1000),
+                    NearBoss(), 1000),
 
                 new BossEntry(
                     "farFieldsGuard", "Guard in the Far Fields", "defeatedGuardBoneEast25",
                     new[] { "Bone_East_25" },
                     new[] { "Bone Hunter Throw" },
                     Fsm("Bone Hunter Throw", "Control", new[] { "Rest" }, new[] { "WAKE", "WAKE GUARD", "TOOK DAMAGE" }),
-                    Room(), 150),
+                    NearBoss(), 150),
 
                 new BossEntry(
                     "moorwing", "Moorwing", "defeatedVampireGnatBoss",
@@ -419,7 +455,7 @@ namespace SilksongCoop.Core.Coop
                     new[] { "Belltown_Shrine" },
                     new[] { "Spinner Boss" },
                     Fsm("Spinner Boss", "Control", new[] { "Dormant" }, new[] { "BATTLE START" }),
-                    Room(), 360),
+                    NearBoss(), 360),
 
                 new BossEntry(
                     "sisterSplinter", "Sister Splinter", "defeatedSplinterQueen",
@@ -433,7 +469,7 @@ namespace SilksongCoop.Core.Coop
                     new[] { "Organ_01" },
                     new[] { "Phantom" },
                     Fsm("Boss Scene", "Control", new[] { "Init" }, new[] { "ENTER" }),
-                    Room(), 650),
+                    NearBoss(), 650),
 
                 new BossEntry(
                     "lastJudge", "Last Judge", "defeatedLastJudge",

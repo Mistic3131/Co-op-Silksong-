@@ -14,6 +14,13 @@ namespace SilksongCoop.Mod.Hooks
     [HarmonyPatch]
     public static class WorldSyncHooks
     {
+        // Re-entrancy guards for scripted lever hooks: a normal nail hit invokes
+        // JoinedLevers.OnAnyLeverHit -> Lever.SetActivatedInert on every member, and the
+        // JoinedLevers group methods call SetActivatedInert / PlayHitAnim themselves. Only
+        // the outermost explicit call may broadcast a scripted state action.
+        [ThreadStatic] private static int _leverHitDepth;
+        [ThreadStatic] private static int _joinedLeversCallDepth;
+
         /// <summary>State captured by the hit prefix and consumed by the postfix.</summary>
         public struct HitHookState
         {
@@ -173,6 +180,7 @@ namespace SilksongCoop.Mod.Hooks
         public static void PrefixLeverHit(Lever __instance, out bool __state)
         {
             __state = false;
+            _leverHitDepth++;
             if (__instance == null || RemoteApplyScope.IsActive) return;
             __state = ReadBoolField(__instance, typeof(Lever), "activated");
         }
@@ -181,6 +189,7 @@ namespace SilksongCoop.Mod.Hooks
         [HarmonyPatch(typeof(Lever), nameof(Lever.Hit))]
         public static void PostfixLeverHit(Lever __instance, bool __state, IHitResponder.HitResponse __result)
         {
+            if (_leverHitDepth > 0) _leverHitDepth--;
             if (RemoteApplyScope.IsActive || __instance == null) return;
             // Hit() returns None for every early-out (not a nail hit, already active,
             // blocked, out of range). A real hit returns GenericHit. Checking the result
@@ -192,6 +201,74 @@ namespace SilksongCoop.Mod.Hooks
             bool transient = !activatedNow;
             SilksongCoopPlugin.Instance?.EnemySync?.OnLocalCosmeticWorldEvent(
                 WorldEventType.LeverActivated, __instance.transform, transient);
+        }
+
+        /// <summary>Restores the hit guard when Lever.Hit exits through an exception.</summary>
+        public static void FinalizeLeverHit(Exception __exception)
+        {
+            if (__exception != null && _leverHitDepth > 0) _leverHitDepth--;
+        }
+
+        public static void PostfixLeverSetActivatedInert(Lever __instance, bool value)
+        {
+            OnLocalLeverInertChanged(__instance, value, withAnim: false);
+        }
+
+        public static void PostfixLeverSetActivatedInertWithAnim(Lever __instance, bool value)
+        {
+            OnLocalLeverInertChanged(__instance, value, withAnim: true);
+        }
+
+        private static void OnLocalLeverInertChanged(Lever? lever, bool value, bool withAnim)
+        {
+            if (lever == null || RemoteApplyScope.IsActive) return;
+            // Nested calls from a nail hit or from a JoinedLevers group method are already
+            // covered by that outer event; broadcasting them would produce duplicate or
+            // contradictory packets.
+            if (_leverHitDepth > 0 || _joinedLeversCallDepth > 0) return;
+            uint revision = withAnim
+                ? (value ? WorldEventPacket.LeverInertAnimOnRevision : WorldEventPacket.LeverInertAnimOffRevision)
+                : (value ? WorldEventPacket.LeverInertOnRevision : WorldEventPacket.LeverInertOffRevision);
+            SilksongCoopPlugin.Instance?.EnemySync?.OnLocalLeverStateEvent(lever.transform, revision);
+        }
+
+        public static void PrefixJoinedLeversMethod()
+        {
+            _joinedLeversCallDepth++;
+        }
+
+        public static void PostfixJoinedLeversMethod(JoinedLevers __instance, MethodBase __originalMethod)
+        {
+            if (_joinedLeversCallDepth > 0) _joinedLeversCallDepth--;
+            if (_joinedLeversCallDepth > 0) return;
+            if (RemoteApplyScope.IsActive || __instance == null || __originalMethod == null) return;
+
+            string name = __originalMethod.Name;
+            // ResetLevers is a no-op while ForceActivateLevers has locked the group
+            // (isForced); mirroring a no-op would reset the partner's levers.
+            if (name == nameof(JoinedLevers.ResetLevers) &&
+                ReadBoolField(__instance, typeof(JoinedLevers), "isForced"))
+                return;
+
+            uint? revision = name switch
+            {
+                nameof(JoinedLevers.SetLeversActivated) => WorldEventPacket.JoinedLeversActivateRevision,
+                nameof(JoinedLevers.ForceActivateLevers) => WorldEventPacket.JoinedLeversForceActivateRevision,
+                nameof(JoinedLevers.ResetLevers) => WorldEventPacket.JoinedLeversResetRevision,
+                nameof(JoinedLevers.ForceResetLevers) => WorldEventPacket.JoinedLeversForceResetRevision,
+                nameof(JoinedLevers.PlayHitAnim) => WorldEventPacket.JoinedLeversPlayHitAnimRevision,
+                _ => null
+            };
+            if (revision.HasValue)
+            {
+                SilksongCoopPlugin.Instance?.EnemySync?.OnLocalLeverStateEvent(
+                    __instance.transform, revision.Value);
+            }
+        }
+
+        public static void FinalizeJoinedLeversMethod(Exception __exception)
+        {
+            if (__exception != null && _joinedLeversCallDepth > 0) _joinedLeversCallDepth--;
         }
 
         // Lever_tk2d and BridgeLever are separate lever classes that do not derive from
@@ -236,32 +313,58 @@ namespace SilksongCoop.Mod.Hooks
         /// </summary>
         internal static void InstallExtraWorldHooks(Harmony harmony)
         {
-            try
+            InstallExtraHook(AccessTools.Method(typeof(Lever_tk2d), nameof(Lever_tk2d.Hit)),
+                nameof(PrefixLeverTk2dHit), nameof(PostfixLeverTk2dHit), null);
+            InstallExtraHook(AccessTools.Method(typeof(BridgeLever), "OnTriggerEnter2D", new[] { typeof(Collider2D) }),
+                nameof(PrefixBridgeLeverTrigger), nameof(PostfixBridgeLeverTrigger), null);
+
+            // Nested-call guards (see the depth counters above).
+            InstallExtraHook(AccessTools.Method(typeof(Lever), nameof(Lever.Hit)),
+                null, null, nameof(FinalizeLeverHit));
+            InstallExtraHook(AccessTools.Method(typeof(Lever), "SetActivatedInert", new[] { typeof(bool) }),
+                null, nameof(PostfixLeverSetActivatedInert), null);
+            InstallExtraHook(AccessTools.Method(typeof(Lever), "SetActivatedInertWithAnim", new[] { typeof(bool) }),
+                null, nameof(PostfixLeverSetActivatedInertWithAnim), null);
+
+            string[] joinedMethods =
             {
-                InstallLever(typeof(Lever_tk2d), nameof(Lever_tk2d.Hit),
-                    nameof(PrefixLeverTk2dHit), nameof(PostfixLeverTk2dHit));
-                var trigger = AccessTools.Method(typeof(BridgeLever), "OnTriggerEnter2D", new[] { typeof(Collider2D) });
-                var triggerPrefix = typeof(WorldSyncHooks).GetMethod(nameof(PrefixBridgeLeverTrigger),
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                var triggerPostfix = typeof(WorldSyncHooks).GetMethod(nameof(PostfixBridgeLeverTrigger),
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (trigger != null && triggerPrefix != null && triggerPostfix != null)
-                    harmony.Patch(trigger, prefix: new HarmonyMethod(triggerPrefix), postfix: new HarmonyMethod(triggerPostfix));
-            }
-            catch (Exception ex)
+                nameof(JoinedLevers.SetLeversActivated),
+                nameof(JoinedLevers.ForceActivateLevers),
+                nameof(JoinedLevers.ResetLevers),
+                nameof(JoinedLevers.ForceResetLevers),
+                nameof(JoinedLevers.PlayHitAnim)
+            };
+            for (int i = 0; i < joinedMethods.Length; i++)
             {
-                SilksongCoopPlugin.LogWarn($"[WorldSyncHooks] Extra lever hooks failed: {ex.Message}");
+                InstallExtraHook(AccessTools.Method(typeof(JoinedLevers), joinedMethods[i]),
+                    nameof(PrefixJoinedLeversMethod), nameof(PostfixJoinedLeversMethod),
+                    nameof(FinalizeJoinedLeversMethod));
             }
 
-            void InstallLever(Type type, string methodName, string prefixName, string postfixName)
+            void InstallExtraHook(MethodInfo? target, string? prefixName, string? postfixName, string? finalizerName)
             {
-                var target = AccessTools.Method(type, methodName);
-                var prefix = typeof(WorldSyncHooks).GetMethod(prefixName,
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                var postfix = typeof(WorldSyncHooks).GetMethod(postfixName,
-                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (target == null || prefix == null || postfix == null) return;
-                harmony.Patch(target, prefix: new HarmonyMethod(prefix), postfix: new HarmonyMethod(postfix));
+                if (target == null) return;
+                try
+                {
+                    var prefix = prefixName == null ? null : typeof(WorldSyncHooks).GetMethod(prefixName,
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    var postfix = postfixName == null ? null : typeof(WorldSyncHooks).GetMethod(postfixName,
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    var finalizer = finalizerName == null ? null : typeof(WorldSyncHooks).GetMethod(finalizerName,
+                        BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+                    if ((prefixName != null && prefix == null) ||
+                        (postfixName != null && postfix == null) ||
+                        (finalizerName != null && finalizer == null))
+                        return;
+                    harmony.Patch(target,
+                        prefix: prefix != null ? new HarmonyMethod(prefix) : null,
+                        postfix: postfix != null ? new HarmonyMethod(postfix) : null,
+                        finalizer: finalizer != null ? new HarmonyMethod(finalizer) : null);
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[WorldSyncHooks] Extra lever hook {target.Name} failed: {ex.Message}");
+                }
             }
         }
 

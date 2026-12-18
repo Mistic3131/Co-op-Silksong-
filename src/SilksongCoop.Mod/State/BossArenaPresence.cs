@@ -10,8 +10,9 @@ namespace SilksongCoop.Mod.State
     /// <summary>
     /// Answers "is the local hero inside this fight's arena?" for the wait-for-all rule. Room-type arenas
     /// count the whole scene; trigger-type arenas test the hero's position against the trigger object's
-    /// collider bounds (falling back to "in the room" when the trigger object cannot be resolved, so a
-    /// renamed scene object can never block a fight forever).
+    /// collider bounds; near-boss arenas test the distance to the active boss object(s). Both anchored
+    /// kinds fall back to "in the room" when their scene object cannot be resolved, so a renamed or
+    /// hidden scene object can never block a fight forever.
     /// </summary>
     internal static class ArenaPresenceProbe
     {
@@ -43,18 +44,24 @@ namespace SilksongCoop.Mod.State
             if (entry == null || string.IsNullOrEmpty(activeScene)) return false;
             if (!entry.MatchesScene(activeScene)) return false;
             if (entry.Area.Kind == BossAreaKind.Room) return true;
+            if (entry.Area.Kind == BossAreaKind.NearBoss)
+            {
+                bool near = HeroNearBossObject(entry, out bool bossResolved);
+                return BossAreaRule.IsInside(entry.Area, bossResolved, near);
+            }
             bool overlaps = HeroOverlapsAreaObject(entry, out bool resolved);
-            return resolved ? overlaps : true;
+            return BossAreaRule.IsInside(entry.Area, resolved, overlaps);
         }
 
         /// <summary>
-        /// True when the hero overlaps one of the entry's trigger objects (or the area is the whole room).
-        /// Does not apply the "unresolved trigger counts as inside" fallback.
+        /// True when the hero is inside one of the entry's trigger objects / near its boss object (or the
+        /// area is the whole room). Does not apply the "unresolved anchor counts as inside" fallback.
         /// </summary>
         internal static bool HeroOverlapsArenaTrigger(BossEntry? entry)
         {
             if (entry == null) return false;
             if (entry.Area.Kind == BossAreaKind.Room) return true;
+            if (entry.Area.Kind == BossAreaKind.NearBoss) return HeroNearBossObject(entry, out _);
             return HeroOverlapsAreaObject(entry, out _);
         }
 
@@ -86,6 +93,52 @@ namespace SilksongCoop.Mod.State
                 }
             }
             return false;
+        }
+
+        /// <summary>
+        /// Tests the hero's position against the active boss object(s) named in <see cref="BossEntry.BossObjects"/>.
+        /// <paramref name="resolved"/> stays false when no active boss object was found, which makes
+        /// <see cref="BossAreaRule.IsInside"/> fall back to the whole room.
+        /// </summary>
+        private static bool HeroNearBossObject(BossEntry entry, out bool resolved)
+        {
+            resolved = false;
+            var hero = HeroController.SilentInstance;
+            if (hero == null) return false;
+            Vector3 pos = hero.transform.position;
+            float radius = entry.Area.Radius;
+            string[] names = entry.BossObjects;
+            bool foundAny = false;
+            for (int i = 0; i < names.Length; i++)
+            {
+                GameObject? go = FindActiveBossObject(names[i]);
+                if (go == null) continue;
+                foundAny = true;
+                Vector3 anchor = go.transform.position;
+                if (BossAreaRule.IsWithinProximity(pos.x - anchor.x, pos.y - anchor.y, radius))
+                {
+                    resolved = true;
+                    return true;
+                }
+            }
+            resolved = foundAny;
+            return false;
+        }
+
+        private static GameObject? FindActiveBossObject(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            try
+            {
+                var go = GameObject.Find(name);
+                if (go != null && go.activeInHierarchy) return go;
+                go = GameObject.Find(name + " (Clone)");
+                if (go != null && go.activeInHierarchy) return go;
+            }
+            catch
+            {
+            }
+            return null;
         }
 
         /// <summary>

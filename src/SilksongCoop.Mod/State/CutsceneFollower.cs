@@ -23,6 +23,10 @@ namespace SilksongCoop.Mod.State
             public PlayMakerFSM? Fsm;
             public CutsceneRun Run = null!;
             public Action<FsmState> Handler = null!;
+            // Latest state a partner reported while the FSM was not bound yet (the cutscene
+            // object activates a little after the scene load): applied as soon as Attach runs.
+            public ushort PendingSeq;
+            public string? PendingState;
         }
 
         private static readonly List<Watched> WatchedList = new List<Watched>();
@@ -128,6 +132,16 @@ namespace SilksongCoop.Mod.State
             {
                 SilksongCoopPlugin.LogWarn($"[Cutscene] Attach state check error: {ex.Message}");
             }
+
+            // A state that arrived before the watcher was bound (the cutscene object loads
+            // slightly after the scene) is applied now instead of being dropped.
+            if (w.PendingState != null)
+            {
+                string pending = w.PendingState;
+                ushort pendingSeq = w.PendingSeq;
+                w.PendingState = null;
+                ApplyFollow(w, pendingSeq, pending);
+            }
         }
 
         private static void OnStateChanged(Watched w, PlayMakerFSM fsm, FsmState? state)
@@ -194,9 +208,29 @@ namespace SilksongCoop.Mod.State
             {
                 if (!RideRule.FollowsHere(entry, _scene)) return;
                 var w = FindWatched(entry.Name);
-                if (w == null || w.Fsm == null) return;
-                var fsm = w.Fsm!;
-                if (!fsm.isActiveAndEnabled || MidRoomChange()) return;
+                if (w == null) return;
+                if (w.Fsm == null)
+                {
+                    // The FSM is not bound yet (its object activates slightly after the scene
+                    // load): keep the latest state and apply it when Attach runs.
+                    w.PendingSeq = seq;
+                    w.PendingState = state;
+                    return;
+                }
+                ApplyFollow(w, seq, state);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Cutscene] Follow error: {ex.Message}");
+            }
+        }
+
+        private static void ApplyFollow(Watched w, ushort seq, string state)
+        {
+            try
+            {
+                var fsm = w.Fsm;
+                if (fsm == null || !fsm.isActiveAndEnabled || MidRoomChange()) return;
                 if (!w.Run.Follows(seq, state, fsm.ActiveStateName)) return;
 
                 bool starting = !w.Run.Started;
@@ -204,7 +238,7 @@ namespace SilksongCoop.Mod.State
                 if (starting && HeroController.SilentInstance is { } hero) hero.RelinquishControl();
                 CloseMessages();
                 SetStateFollowing(fsm, state);
-                SilksongCoopPlugin.LogInfo($"[Cutscene] '{entry.Name}' follows another game's state '{state}' (seq {seq})");
+                SilksongCoopPlugin.LogInfo($"[Cutscene] '{w.Entry.Name}' follows another game's state '{state}' (seq {seq})");
             }
             catch (Exception ex)
             {

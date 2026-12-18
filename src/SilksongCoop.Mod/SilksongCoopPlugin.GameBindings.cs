@@ -98,6 +98,7 @@ namespace SilksongCoop.Mod
                     WorldSyncHooks.InstallSceneDataSetValueHooks(harmony);
                     WorldSyncHooks.InstallExtraWorldHooks(harmony);
                     ProgressionHooks.Install(harmony);
+                    SharedVariableHooks.Install(harmony);
                 }
                 catch (Exception ex)
                 {

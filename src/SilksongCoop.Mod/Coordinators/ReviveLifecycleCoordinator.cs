@@ -378,6 +378,15 @@ namespace SilksongCoop.Mod.Coordinators
                 if (spawnMarker != null) UnityEngine.Object.Destroy(spawnMarker);
             }
 
+            // Respawn() only resets what it knows about; a death hit can leave a lock state
+            // (no gravity / no control) or the hazard-respawn flag behind. Clear them so the
+            // revived hero is really back in play (same rule as RebindCoordinator.Restore).
+            if (hero != null)
+            {
+                try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); } catch { }
+                try { if (hero.cState != null) hero.cState.hazardRespawning = false; } catch { }
+            }
+
             // A death fade (or an aborted scene transition) can leave the screen fader
             // black; bring the picture back for an in-room revive that never reloads a scene.
             var gm = GameManager.instance;
@@ -500,6 +509,8 @@ namespace SilksongCoop.Mod.Coordinators
                 {
                     hero.cState.dead = false;
                     hero.cState.hazardDeath = false;
+                    try { hero.cState.hazardRespawning = false; } catch { }
+                    try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); } catch { }
                 }
 
                 var pd = PlayerData.instance;

@@ -464,7 +464,10 @@ namespace SilksongCoop.Mod.State
 
             // The dying player's own game may already show the game's interactive cocoon
             // (spawned by CustomSceneManager when the room loads): do not duplicate it.
-            if (HasVanillaCocoonInScene()) return false;
+            // A vanilla cocoon in this room belongs to the LOCAL player: a partner's cocoon
+            // still needs its look-only replica even when both players died in the same room.
+            ulong localOwner = SilksongCoopPlugin.Instance?.SessionState?.LocalPeerId?.Value ?? 0;
+            if (entry.Owner == localOwner && HasVanillaCocoonInScene()) return false;
 
             var prefab = ResolvePrefab();
             if (prefab == null) return false;

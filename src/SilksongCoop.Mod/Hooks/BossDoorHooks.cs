@@ -75,7 +75,10 @@ namespace SilksongCoop.Mod.Hooks
             {
                 if (BossArenaDoorSync.ShouldSuppressBattleStart(__instance)) return false;
                 if (BossCoopService.ShouldHoldBattleStart(__instance)) return false;
+                var sync = SilksongCoopPlugin.Instance?.EnemySync;
+                if (sync != null && sync.IsBattleSceneStartInProgress(__instance)) return false;
                 BossCoopService.OnBattleSceneStarting(__instance);
+                sync?.NoteLocalBattleSceneStartRequested(__instance);
                 return true;
             }
             catch

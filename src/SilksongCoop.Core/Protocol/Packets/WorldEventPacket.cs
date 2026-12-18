@@ -69,9 +69,39 @@ namespace SilksongCoop.Core.Protocol.Packets
         /// </summary>
         public const uint TransientLeverRevision = 1;
 
+        /// <summary>
+        /// Scripted lever state actions carried in <see cref="StateRevision"/> of
+        /// <see cref="WorldEventType.LeverActivated"/> packets. The game activates some
+        /// levers from PlayMaker FSMs / UnityEvents instead of a nail hit
+        /// (<c>Lever.SetActivatedInert</c>, <c>Lever.SetActivatedInertWithAnim</c> and the
+        /// <c>JoinedLevers</c> group methods). They reuse the existing packet shape so the
+        /// protocol version and validator stay unchanged.
+        /// </summary>
+        public const uint LeverInertOnRevision = 2;
+        public const uint LeverInertOffRevision = 3;
+        public const uint LeverInertAnimOnRevision = 4;
+        public const uint LeverInertAnimOffRevision = 5;
+        public const uint JoinedLeversActivateRevision = 6;
+        public const uint JoinedLeversForceActivateRevision = 7;
+        public const uint JoinedLeversResetRevision = 8;
+        public const uint JoinedLeversForceResetRevision = 9;
+        public const uint JoinedLeversPlayHitAnimRevision = 10;
+
         /// <summary>True for a repeatable one-shot lever hit that must not be history-deduped/replayed.</summary>
         public bool IsTransientLeverPulse =>
             EventType == WorldEventType.LeverActivated && StateRevision == TransientLeverRevision;
+
+        /// <summary>True for a scripted lever / lever-group state action encoded in StateRevision.</summary>
+        public bool IsLeverStateAction =>
+            EventType == WorldEventType.LeverActivated &&
+            StateRevision >= LeverInertOnRevision &&
+            StateRevision <= JoinedLeversPlayHitAnimRevision;
+
+        /// <summary>
+        /// True for lever events that describe a one-shot pulse or a scripted state change:
+        /// they are never recorded in or deduplicated by the per-room cosmetic history.
+        /// </summary>
+        public bool IsNonHistoryLeverEvent => IsTransientLeverPulse || IsLeverStateAction;
 
         public bool TargetsScene(string activeScene) => string.Equals(OriginScene, activeScene, StringComparison.Ordinal);
 

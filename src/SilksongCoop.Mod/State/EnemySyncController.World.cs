@@ -162,6 +162,11 @@ namespace SilksongCoop.Mod.State
             var session = _plugin?.SessionState;
             if (session?.IsHost != true || session.IsConnected != true) return;
             if (IsOwnOrigin(packet.OriginPeerId)) return;
+            // A persistent lever activation is also a permanent room record: keep it for
+            // late joiners / reconnects even after the host changes scenes.
+            if (packet.EventType == WorldEventType.LeverActivated && !packet.IsNonHistoryLeverEvent &&
+                FindPersistentLeverTarget(packet) != null)
+                RecordWorldEventForReplay(packet);
             if (session.RemotePeerIds.Count < 2) return;
 
             var relay = new WorldEventPacket
@@ -441,7 +446,18 @@ namespace SilksongCoop.Mod.State
                 // not enumerable anymore. Recorded even while solo, so changes made before the
                 // first peer connects still reach them on join. One-shot lever pulses are
                 // transient and must not be replayed when the room is re-entered.
-                if (!transientPulse) RecordCosmeticHistory(packet);
+                // GateClosed is a repeatable state: a gate can close, open and close again, so it
+                // must not be deduplicated against the one-shot room history.
+                bool repeatableCosmetic = transientPulse || eventType == WorldEventType.GateClosed;
+                if (!repeatableCosmetic) RecordCosmeticHistory(packet);
+                // A persistent lever activation (backed by PersistentBoolItem / PlayerData
+                // bool, so the game itself keeps it across reloads) is also a permanent
+                // record: keep it in the world-event replay registry so a peer who joins or
+                // reconnects after the sender changes rooms still receives it. Non-persistent
+                // levers respawn on room reload, so recording them would leak stale state.
+                if (eventType == WorldEventType.LeverActivated && !transientPulse &&
+                    IsPersistentLeverTarget(transform))
+                    RecordWorldEventForReplay(packet);
 
                 if (_plugin?.SessionState?.IsConnected != true) return;
                 if (packet.OriginPeerId == 0UL) return;
@@ -450,6 +466,92 @@ namespace SilksongCoop.Mod.State
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[EnemySync] Failed sending cosmetic world event {eventType}: {ex.Message}");
+            }
+        }
+
+        /// <summary>True when this lever GameObject persists its activated state in the save.</summary>
+        private static bool IsPersistentLeverTarget(Transform? transform)
+        {
+            if (transform == null) return false;
+            try
+            {
+                var lever = transform.GetComponent<Lever>();
+                if (lever != null)
+                {
+                    if (transform.GetComponent<PersistentBoolItem>() != null) return true;
+                    string? pd = LeverPlayerDataBoolField?.GetValue(lever) as string;
+                    return !string.IsNullOrEmpty(pd);
+                }
+                var tk2d = transform.GetComponent<Lever_tk2d>();
+                if (tk2d != null)
+                {
+                    if (transform.GetComponent<PersistentBoolItem>() != null) return true;
+                    string? pd = LeverTk2dSetBoolField?.GetValue(tk2d) as string;
+                    return !string.IsNullOrEmpty(pd);
+                }
+                var bridge = transform.GetComponent<BridgeLever>();
+                if (bridge != null)
+                {
+                    string? pd = BridgeLeverPlayerDataBoolField?.GetValue(bridge) as string;
+                    return !string.IsNullOrEmpty(pd);
+                }
+            }
+            catch { /* ignore */ }
+            return false;
+        }
+
+        private static Transform? FindPersistentLeverTarget(WorldEventPacket packet)
+        {
+            var lever = FindCosmeticTarget<Lever>(packet, exactOnly: true);
+            if (lever != null)
+                return IsPersistentLeverTarget(lever.transform) ? lever.transform : null;
+            var tk2d = FindCosmeticTarget<Lever_tk2d>(packet, exactOnly: true);
+            if (tk2d != null)
+                return IsPersistentLeverTarget(tk2d.transform) ? tk2d.transform : null;
+            var bridge = FindCosmeticTarget<BridgeLever>(packet, exactOnly: true);
+            if (bridge != null)
+                return IsPersistentLeverTarget(bridge.transform) ? bridge.transform : null;
+            return null;
+        }
+
+        /// <summary>
+        /// Broadcasts a scripted lever state change (Lever.SetActivatedInert* or a
+        /// JoinedLevers group method) that the game invoked from a PlayMaker FSM /
+        /// UnityEvent rather than from a nail hit. The action is encoded in StateRevision
+        /// of LeverActivated so the packet layout/protocol stay unchanged; state actions
+        /// are replaceable room state (latest pending value is applied on room entry),
+        /// never history-deduped pulses.
+        /// </summary>
+        public void OnLocalLeverStateEvent(Transform? transform, uint revision)
+        {
+            try
+            {
+                if (transform == null) return;
+                if (revision < WorldEventPacket.LeverInertOnRevision ||
+                    revision > WorldEventPacket.JoinedLeversPlayHitAnimRevision)
+                    return;
+
+                ulong key = WorldObjectKey.ComputeFresh(transform);
+                if (key == 0) return;
+                var packet = new WorldEventPacket
+                {
+                    Header = new PacketHeader(PacketType.WorldEvent, WorldChannel, ++_packetSequence, NetworkClock.NowMs),
+                    ObjectKey = key,
+                    OriginScene = transform.gameObject.scene.name,
+                    EventType = WorldEventType.LeverActivated,
+                    PositionX = transform.position.x,
+                    PositionY = transform.position.y,
+                    StateRevision = revision,
+                    OriginPeerId = _plugin?.ActiveTransport?.LocalPeerId.Value ?? 0UL
+                };
+
+                if (_plugin?.SessionState?.IsConnected != true) return;
+                if (packet.OriginPeerId == 0UL) return;
+                SendCosmeticPacket(packet);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Failed sending lever state action {revision}: {ex.Message}");
             }
         }
 
@@ -638,7 +740,7 @@ namespace SilksongCoop.Mod.State
 
                 if (TryApplyCosmeticWorldEvent(pair.Value))
                 {
-                    if (!pair.Value.IsTransientLeverPulse) RecordCosmeticHistory(pair.Value);
+                    if (!pair.Value.IsNonHistoryLeverEvent) RecordCosmeticHistory(pair.Value);
                     if (_plugin?.SessionState?.IsHost == true && !IsOwnOrigin(pair.Value.OriginPeerId))
                         RelayGuestCosmeticWorldChangeOnHost(pair.Value);
                     (applied ??= new List<(WorldEventType, ulong)>()).Add(pair.Key);
@@ -652,7 +754,7 @@ namespace SilksongCoop.Mod.State
                     // The object is not in the scene the event belongs to: it was already cut,
                     // taken or destroyed. Remember the event so a repeated catch-up replay of
                     // the same room history does not scan the scene for it again.
-                    if (!pair.Value.IsTransientLeverPulse) RecordCosmeticHistory(pair.Value);
+                    if (!pair.Value.IsNonHistoryLeverEvent) RecordCosmeticHistory(pair.Value);
                     (dropped ??= new List<(WorldEventType, ulong)>()).Add(pair.Key);
                     SilksongCoopPlugin.LogInfo(
                         $"[EnemySync] Dropping pending cosmetic event {pair.Value.EventType}:{pair.Value.ObjectKey} after {attempts} attempts (object not present)");
@@ -1130,6 +1232,7 @@ namespace SilksongCoop.Mod.State
 
         private bool ApplyLeverActivated(WorldEventPacket packet)
         {
+            if (packet.IsLeverStateAction) return ApplyLeverStateAction(packet);
             // Exact object-key match first, then the proximity fallback shared with the
             // other cosmetic events. Lever_tk2d/BridgeLever are separate components that
             // the original Lever-only handler never resolved (so those events were lost).
@@ -1146,6 +1249,73 @@ namespace SilksongCoop.Mod.State
             if (tk2d != null) { ActivateLeverTk2d(tk2d); return true; }
             bridge = FindCosmeticTarget<BridgeLever>(packet);
             if (bridge != null) { ActivateBridgeLever(bridge); return true; }
+            return false;
+        }
+
+        /// <summary>
+        /// Applies a scripted lever/lever-group state action transported in StateRevision
+        /// of LeverActivated (Lever.SetActivatedInert*, JoinedLevers group methods).
+        /// Mirrors the local call inside RemoteApplyScope so the local hook does not echo.
+        /// </summary>
+        private bool ApplyLeverStateAction(WorldEventPacket packet)
+        {
+            try
+            {
+                uint revision = packet.StateRevision;
+                if (revision >= WorldEventPacket.LeverInertOnRevision &&
+                    revision <= WorldEventPacket.LeverInertAnimOffRevision)
+                {
+                    var lever = FindCosmeticTarget<Lever>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<Lever>(packet);
+                    if (lever == null) return false;
+                    bool value = revision == WorldEventPacket.LeverInertOnRevision ||
+                                 revision == WorldEventPacket.LeverInertAnimOnRevision;
+                    bool withAnim = revision == WorldEventPacket.LeverInertAnimOnRevision ||
+                                    revision == WorldEventPacket.LeverInertAnimOffRevision;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (withAnim) lever.SetActivatedInertWithAnim(value);
+                        else lever.SetActivatedInert(value);
+                    }
+                    return true;
+                }
+
+                if (revision >= WorldEventPacket.JoinedLeversActivateRevision &&
+                    revision <= WorldEventPacket.JoinedLeversPlayHitAnimRevision)
+                {
+                    var group = FindCosmeticTarget<JoinedLevers>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<JoinedLevers>(packet);
+                    if (group == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        switch (revision)
+                        {
+                            case WorldEventPacket.JoinedLeversActivateRevision:
+                                group.SetLeversActivated();
+                                break;
+                            case WorldEventPacket.JoinedLeversForceActivateRevision:
+                                group.ForceActivateLevers();
+                                break;
+                            case WorldEventPacket.JoinedLeversResetRevision:
+                                group.ResetLevers();
+                                break;
+                            case WorldEventPacket.JoinedLeversForceResetRevision:
+                                group.ForceResetLevers();
+                                break;
+                            case WorldEventPacket.JoinedLeversPlayHitAnimRevision:
+                                group.PlayHitAnim();
+                                break;
+                            default:
+                                return false;
+                        }
+                    }
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Failed applying lever state action {packet.StateRevision}: {ex.Message}");
+            }
             return false;
         }
 
@@ -1663,13 +1833,33 @@ namespace SilksongCoop.Mod.State
             if (IsCosmeticWorldEvent(packet.EventType))
             {
                 bool transient = packet.IsTransientLeverPulse;
+                // GateClosed repeats (close -> open -> close): never dedupe it against the history.
+                bool repeatable = transient || packet.EventType == WorldEventType.GateClosed;
+                // Scripted lever state changes (SetActivatedInert*, JoinedLevers group
+                // methods) are replaceable state: apply immediately when in the room,
+                // otherwise keep the latest one pending until the room loads. They never
+                // enter the history dictionary and are never skipped as duplicates.
+                if (packet.IsLeverStateAction)
+                {
+                    if (packet.TargetsScene(SceneManager.GetActiveScene().name) &&
+                        TryApplyCosmeticWorldEvent(packet))
+                    {
+                        // applied
+                    }
+                    else
+                    {
+                        CachePendingCosmeticEvent(packet);
+                    }
+                    RelayGuestCosmeticWorldChangeOnHost(packet);
+                    return;
+                }
                 // The room history already contains this event: either it was applied earlier
                 // or it was dropped after the object turned out to be gone. Catch-up replays
                 // repeat the whole room history on every room entry, so skipping here avoids
                 // rescanning the scene for objects that no longer exist (cut grass destroys its
                 // component, taken pickups and cut platforms disappear). One-shot lever pulses
                 // are repeatable and never enter the history, so they always re-apply.
-                if (!transient && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))
+                if (!repeatable && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))
                 {
                     RelayGuestCosmeticWorldChangeOnHost(packet);
                     return;
@@ -1677,9 +1867,9 @@ namespace SilksongCoop.Mod.State
 
                 if (packet.TargetsScene(SceneManager.GetActiveScene().name) && TryApplyCosmeticWorldEvent(packet))
                 {
-                    if (!transient) RecordCosmeticHistory(packet);
+                    if (!repeatable) RecordCosmeticHistory(packet);
                 }
-                else if (!transient)
+                else if (!repeatable)
                 {
                     // A transient pulse is only meaningful in the room where it happened;
                     // applying it after the player enters that room much later would open the

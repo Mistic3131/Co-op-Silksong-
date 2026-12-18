@@ -814,6 +814,14 @@ namespace SilksongCoop.Mod
                     ExitSpectatorMode();
                 }
 
+                if (!respawnSpectator)
+                {
+                    // Leaving the save from a spectator / rebind watch: the death lifecycle must
+                    // not stay in Spectating/RespawningAtPartner with no peers — its countdown
+                    // would later fire a revive (or teleport the hero) outside the session.
+                    DeathCoordinator?.AbandonForSessionEnd();
+                }
+
                 RefreshLocalVisuals(0);
                 MenuUI?.SetStatusMessage(Loc.T("Disconnected"));
             }

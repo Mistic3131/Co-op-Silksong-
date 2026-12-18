@@ -45,6 +45,10 @@ namespace SilksongCoop.Mod.Coordinators
         private float _nextSharedBoolPollAt;
         private FieldInfo?[]? _mapBoolFields;
         private FieldInfo?[]? _metBoolFields;
+        // Safety net for ability flags: the game may set them through more than one variable
+        // setter (or a direct field write); a missed hook must not lose the partner's unlock.
+        private FieldInfo?[]? _abilityBoolFields;
+        private bool[]? _lastAbilityBoolValues;
 
         // Silhouette map state (scenesMapped / mapAllRooms). Has*Map flags only unlock the
         // map items/zones; the map screen draws rooms from these fields.
@@ -179,6 +183,7 @@ namespace SilksongCoop.Mod.Coordinators
 
             var mapNames = SharedSaveBoolPolicy.MapBools;
             var metNames = SharedDialogueFlagPolicy.MetBools;
+            var abilityNames = SharedSaveBoolPolicy.AbilityBools;
 
             if (_mapBoolFields == null && mapNames != null)
             {
@@ -190,6 +195,11 @@ namespace SilksongCoop.Mod.Coordinators
                 _metBoolFields = BuildBoolFields(metNames);
                 _lastMetBoolValues = new bool[metNames.Length];
             }
+            if (_abilityBoolFields == null && abilityNames != null)
+            {
+                _abilityBoolFields = BuildBoolFields(abilityNames);
+                _lastAbilityBoolValues = new bool[abilityNames.Length];
+            }
 
             if (!_sharedBoolPollSeeded)
             {
@@ -199,6 +209,9 @@ namespace SilksongCoop.Mod.Coordinators
                 if (_lastMetBoolValues != null && metNames != null)
                     for (int i = 0; i < _lastMetBoolValues.Length && i < metNames.Length; i++)
                         _lastMetBoolValues[i] = ReadBoolField(pd, _metBoolFields, i);
+                if (_lastAbilityBoolValues != null && abilityNames != null)
+                    for (int i = 0; i < _lastAbilityBoolValues.Length && i < abilityNames.Length; i++)
+                        _lastAbilityBoolValues[i] = ReadBoolField(pd, _abilityBoolFields, i);
                 _sharedBoolPollSeeded = true;
                 return;
             }
@@ -224,6 +237,17 @@ namespace SilksongCoop.Mod.Coordinators
                     if (current && !_lastMetBoolValues[i] && connected)
                         SilksongCoopPlugin.Instance?.InventorySync.OnLocalItemDiscovered(metNames[i], ItemCategory.Dialogue);
                     _lastMetBoolValues[i] = current;
+                }
+            }
+
+            if (_lastAbilityBoolValues != null && abilityNames != null)
+            {
+                for (int i = 0; i < _lastAbilityBoolValues.Length && i < abilityNames.Length; i++)
+                {
+                    bool current = ReadBoolField(pd, _abilityBoolFields, i);
+                    if (current && !_lastAbilityBoolValues[i] && connected)
+                        SilksongCoopPlugin.Instance?.InventorySync.OnLocalItemDiscovered(abilityNames[i], ItemCategory.Ability);
+                    _lastAbilityBoolValues[i] = current;
                 }
             }
         }
@@ -533,7 +557,10 @@ namespace SilksongCoop.Mod.Coordinators
                                 var tool = ToolItemManager.GetToolByName(packet.ItemName);
                                 if (tool != null)
                                 {
-                                    tool.Unlock(null, ToolItem.PopupFlags.None);
+                                    // Same as the remote ItemUnlock path: Unlock() on an upgrade tool
+                                    // calls ReplaceToolEquips + Lock on the old one, which would rewrite
+                                    // the receiver's loadout/crest. Keep the local loadout intact.
+                                    UnlockToolKeepingOwnLoadout(tool);
                                     appliedItem = packet.ItemName;
                                     itemApplied = true;
                                 }

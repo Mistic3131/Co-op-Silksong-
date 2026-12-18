@@ -533,6 +533,25 @@ namespace SilksongCoop.Core.State
             }
         }
 
+        /// <summary>
+        /// Session teardown: drops any local death / spectator / revive state without sending
+        /// packets, so a leftover spectator countdown can never fire a revive request outside
+        /// the session later (e.g. leaving the save from a spectator view or a Rebind watch).
+        /// </summary>
+        public void AbandonForSessionEnd()
+        {
+            lock (_lock)
+            {
+                _currentState = DeathState.Alive;
+                _remainingSpectatorTime = 0f;
+                _reviveTargetPeer = null;
+                _holdSpectatingCountdown = false;
+                _pendingSoloBenchRespawn = false;
+                _adoptedEpochDuringRespawn = false;
+                _isPartnerAlive = true;
+            }
+        }
+
         /// <summary>True when the given registered peer is alive.</summary>
         public bool IsRemotePeerAlive(NetworkPeerId peer)
         {
