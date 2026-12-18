@@ -147,7 +147,9 @@ namespace SilksongCoop.Tests
             var followed = new System.Collections.Generic.List<CutsceneEntry>(CutsceneCatalog.FollowedInRoom("Bone_East_11"));
             Assert.Single(followed);
             Assert.Equal("greymoor_crash", followed[0].Name);
-            Assert.Empty(CutsceneCatalog.FollowedInRoom("Bonetown"));
+            // Bonetown's first story (Churchkeeper hail + collapse) is shared in the room now.
+            Assert.Contains(CutsceneCatalog.FollowedInRoom("Bonetown"), e => e.Name == "churchkeeper_intro");
+            Assert.Contains(CutsceneCatalog.FollowedInRoom("Bonetown"), e => e.Name == "bonetown_weakness");
             Assert.Empty(CutsceneCatalog.FollowedInRoom("Bone_05"));
         }
 

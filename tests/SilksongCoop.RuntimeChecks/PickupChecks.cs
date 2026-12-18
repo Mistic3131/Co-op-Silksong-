@@ -122,6 +122,12 @@ internal static class PickupChecks
         proximitySync.OnRemotePickupClaimed(CurrencyType.ShellShards, shardKey ^ 1UL, 10.2f, 20.1f);
         check(!shardNear.gameObject.activeInHierarchy,
             "proximity claim removes the nearest dynamic shell shard");
+
+        int missedBefore = SyncDiagnostics.PickupClaimsMissed;
+        ulong deferredDropKey = DropKeyMarker.DropPickupBit | 0x555UL;
+        proximitySync.OnRemotePickupClaimed(CurrencyType.Rosaries, deferredDropKey);
+        check(SyncDiagnostics.PickupClaimsMissed == missedBefore,
+            "deferred enemy-drop claim is not counted as a miss");
     }
 
     private static CurrencyObjectBase Drop(Scene scene)
@@ -188,7 +194,7 @@ namespace SilksongCoop.Mod.State
         private readonly PickupPlugin _plugin = new();
         public SilksongCoop.Core.State.VitalsSyncService Vitals => _plugin.VitalsSync;
 
-        private void RememberPendingDropClaim(ulong key) { }
+        private bool RememberPendingDropClaim(ulong key) => false;
         private void ClearPendingDropClaim(ulong key) { }
 
         private sealed class PickupPlugin

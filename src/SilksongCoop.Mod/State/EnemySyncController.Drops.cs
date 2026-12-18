@@ -866,12 +866,17 @@ namespace SilksongCoop.Mod.State
             return true;
         }
 
-        private void RememberPendingDropClaim(ulong key)
+        /// <returns>
+        /// True when this key was not already pending, so the caller can log it once. A repeated
+        /// claim for the same key only refreshes its TTL.
+        /// </returns>
+        private bool RememberPendingDropClaim(ulong key)
         {
-            if (key == 0) return;
+            if (key == 0) return false;
             float now = Time.unscaledTime;
             PrunePendingDropClaims(now);
-            if (!_pendingDropClaims.ContainsKey(key))
+            bool isNew = !_pendingDropClaims.ContainsKey(key);
+            if (isNew)
             {
                 if (_pendingDropClaims.Count >= MaxPendingDropClaims && _pendingDropClaimOrder.Count > 0)
                 {
@@ -881,6 +886,7 @@ namespace SilksongCoop.Mod.State
                 _pendingDropClaimOrder.Enqueue(key);
             }
             _pendingDropClaims[key] = now + PendingDropClaimTtlSeconds;
+            return isNew;
         }
 
         private bool TryConsumePendingDropClaim(ulong key)

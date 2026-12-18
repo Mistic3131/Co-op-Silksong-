@@ -29,6 +29,13 @@ namespace SilksongCoop.Core.State
             public string LocalChecksum { get; set; } = string.Empty;
             public string RemoteChecksum { get; set; } = string.Empty;
             public string Context { get; set; } = string.Empty;
+
+            /// <summary>
+            /// Round label of the sample that triggered the report, so callers can look up
+            /// the state signature that was actually compared instead of logging whatever
+            /// the current (already converged) state happens to be.
+            /// </summary>
+            public uint Round { get; set; }
         }
 
         private const int MaxRetainedRounds = 8;
@@ -39,7 +46,14 @@ namespace SilksongCoop.Core.State
         private readonly Dictionary<uint, Dictionary<ulong, (uint Checksum, string Context)>> _pendingRemote =
             new Dictionary<uint, Dictionary<ulong, (uint Checksum, string Context)>>();
         private readonly List<uint> _pruneScratch = new List<uint>(MaxRetainedRounds);
-        private readonly Dictionary<ulong, uint> _lastMismatchRound = new Dictionary<ulong, uint>();
+
+        private struct MismatchTracker
+        {
+            public uint LastRound;
+            public int Count;
+        }
+
+        private readonly Dictionary<ulong, MismatchTracker> _mismatchTrackers = new Dictionary<ulong, MismatchTracker>();
 
         private float _lastReportTime = float.NegativeInfinity;
         private readonly Dictionary<ulong, float> _lastReportTimeBySender = new Dictionary<ulong, float>();
@@ -50,12 +64,23 @@ namespace SilksongCoop.Core.State
         public float ReportCooldownSeconds { get; set; } = 10f;
 
         /// <summary>
-        /// How many consecutive rounds must mismatch for the same peer before a desync is
-        /// reported. Shared currency is delta-synced and may legitimately differ for a few
-        /// seconds after a pickup or a wallet seed; requiring two rounds filters those
-        /// transient differences (and clock-skew sampling slips) out.
+        /// How many distinct mismatching rounds for the same peer are required before a
+        /// desync is reported. A matching round resets the count. Shared currency is
+        /// delta-synced and may legitimately differ for a few seconds after a pickup or a
+        /// wallet seed, so the Unity layer raises this to 3–4 (and keeps currency out of
+        /// the checksum). The default stays 1 for callers/tests that expect immediate
+        /// reporting.
         /// </summary>
         public int MismatchConfirmationsRequired { get; set; } = 1;
+
+        /// <summary>
+        /// Maximum distance (in round labels) between two mismatching samples for them to
+        /// still count towards the same confirmation sequence. Frame stalls or a skipped
+        /// sampling bucket widen the gap between rounds; the previous logic reset the
+        /// confirmation whenever the gap exceeded two rounds, so a genuinely persistent
+        /// divergence was never confirmed.
+        /// </summary>
+        public int MismatchConfirmationWindowRounds { get; set; } = 8;
         public bool Enabled { get; set; } = true;
 
         public DesyncDetector(IEventBus eventBus)
@@ -144,37 +169,55 @@ namespace SilksongCoop.Core.State
 
         private bool ReportIfMismatch(ulong senderKey, uint localChecksum, uint remoteChecksum, uint round, float now, string context)
         {
+            int required = Math.Max(1, MismatchConfirmationsRequired);
             if (remoteChecksum == localChecksum)
             {
-                _lastMismatchRound.Remove(senderKey);
+                // Divergence settled: the next mismatch starts a fresh confirmation sequence.
+                _mismatchTrackers.Remove(senderKey);
                 return false;
             }
-            if (MismatchConfirmationsRequired > 1)
-            {
-                if (_lastMismatchRound.TryGetValue(senderKey, out uint previous) &&
-                    IsNewerRound(round, previous) && unchecked(round - previous) <= 2)
-                {
-                    _lastMismatchRound.Remove(senderKey);
-                }
-                else
-                {
-                    _lastMismatchRound[senderKey] = round;
-                    return false;
-                }
-            }
+            if (required > 1 && !CountConfirmation(senderKey, round, required))
+                return false;
             // Per-sender cooldown: with three players a report about one peer must not
             // suppress detecting a real divergence with another peer in the same window.
             if (_lastReportTimeBySender.TryGetValue(senderKey, out float lastBySender) &&
                 now - lastBySender < ReportCooldownSeconds) return false;
             _lastReportTimeBySender[senderKey] = now;
             _lastReportTime = now;
+            _mismatchTrackers.Remove(senderKey);
             _eventBus.Publish(new DesyncDetectedEvent
             {
                 LocalChecksum = localChecksum.ToString("X8"),
                 RemoteChecksum = remoteChecksum.ToString("X8"),
-                Context = string.IsNullOrEmpty(context) ? $"round {round}" : $"{context} (round {round})"
+                Context = string.IsNullOrEmpty(context) ? $"round {round}" : $"{context} (round {round})",
+                Round = round
             });
             return true;
+        }
+
+        /// <summary>
+        /// Records a mismatching sample for <paramref name="senderKey"/> and returns true
+        /// once <paramref name="required"/> distinct mismatching rounds were seen within
+        /// <see cref="MismatchConfirmationWindowRounds"/>. Repeats of the same round do not
+        /// count twice; a gap wider than the window restarts the sequence.
+        /// </summary>
+        private bool CountConfirmation(ulong senderKey, uint round, int required)
+        {
+            if (_mismatchTrackers.TryGetValue(senderKey, out var tracker))
+            {
+                if (round == tracker.LastRound) return false;
+                int gap = unchecked((int)(round - tracker.LastRound));
+                if (gap > 0 && gap <= Math.Max(1, MismatchConfirmationWindowRounds))
+                {
+                    tracker.Count++;
+                    tracker.LastRound = round;
+                    if (tracker.Count >= required) return true;
+                    _mismatchTrackers[senderKey] = tracker;
+                    return false;
+                }
+            }
+            _mismatchTrackers[senderKey] = new MismatchTracker { LastRound = round, Count = 1 };
+            return required <= 1;
         }
 
         private void Prune()
@@ -267,7 +310,7 @@ namespace SilksongCoop.Core.State
             _hasLocalSample = false;
             _localSamples.Clear();
             _pendingRemote.Clear();
-            _lastMismatchRound.Clear();
+            _mismatchTrackers.Clear();
             _pruneScratch.Clear();
         }
     }

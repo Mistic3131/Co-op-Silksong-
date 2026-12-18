@@ -136,6 +136,10 @@ namespace SilksongCoop.Mod.Hooks
             }
             if (!watched) return;
             if (!RemoteApplyScope.IsActive) return;
+            // A followed shared cutscene (CutsceneFollower) is teaching the same collapse step by
+            // step in both games; tearing it down from here would fight that run. The skip
+            // resumes once the followed run's release state hands control back.
+            if (CutsceneFollower.Playing) return;
             if (_inSkip) return;
 
             try

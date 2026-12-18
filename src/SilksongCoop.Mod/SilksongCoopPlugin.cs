@@ -236,6 +236,7 @@ namespace SilksongCoop.Mod
         private Action<Core.State.DesyncDetector.DesyncDetectedEvent>? _desyncHandler;
         private uint? _desyncRound;
         private string _lastDesyncSignature = string.Empty;
+        private readonly DesyncSignatureHistory _desyncSignatureHistory = new DesyncSignatureHistory();
         #endregion
 
         #region ICoopLogger
@@ -506,10 +507,13 @@ namespace SilksongCoop.Mod
                     _deathSyncManager = new DeathSyncManager(sessionService, transportService, reviveActions, DeathCoordinator,
                         HandshakeCoordinator.HasQueuedLifecycle, reason => DisconnectFromSession(reason));
                     _desyncDetector = new Core.State.DesyncDetector(EventBus!);
-                    _desyncDetector.MismatchConfirmationsRequired = 2;
+                    _desyncDetector.MismatchConfirmationsRequired = 3;
                     _desyncHandler = e =>
                     {
-                        Logger.LogWarning($"[Coop] Desync detected ({e.Context}): local={e.LocalChecksum} remote={e.RemoteChecksum} localState=[{_lastDesyncSignature}]");
+                        string signatureAtRound = _desyncSignatureHistory.TryGet(e.Round, out string recorded)
+                            ? recorded
+                            : _lastDesyncSignature;
+                        Logger.LogWarning($"[Coop] Desync detected ({e.Context}): local={e.LocalChecksum} remote={e.RemoteChecksum} localState=[{signatureAtRound}]");
                         TriggerDesyncResync();
                     };
                     EventBus!.Subscribe(_desyncHandler);
@@ -990,6 +994,7 @@ namespace SilksongCoop.Mod
         {
             _desyncRound = null;
             _desyncDetector?.Reset();
+            _desyncSignatureHistory.Clear();
         }
 
         /// <summary>
@@ -1354,17 +1359,14 @@ namespace SilksongCoop.Mod
             var pd = PlayerData.instance;
             string scene = GameManager.instance != null ? GameManager.instance.sceneName : "unknown";
 
-            // Only shared state may be part of the checksum: per-player health and position
-            // legitimately differ between peers and would report a desync on every tick.
-            bool currencyShared = (SessionSaveSharing & SaveSharing.Currency) != 0;
+            // Only slow-changing shared progression is part of the checksum (scene, max health,
+            // needle level, max silk). Shared currency is delta-synced (pickups, wallet seeds,
+            // wallet cocoon) and legitimately differs for a moment, so hashing it produced a
+            // desync report and a full resync on nearly every pickup.
             bool inventoryShared = (SessionSaveSharing & SaveSharing.Inventory) != 0;
-            int sharedRosaries = currencyShared ? VitalsSync?.SharedRosaries ?? 0 : 0;
-            int sharedShards = currencyShared ? VitalsSync?.SharedShellShards ?? 0 : 0;
-            int maxHealth = inventoryShared ? pd?.maxHealth ?? 0 : 0;
-            int needle = inventoryShared ? pd?.nailUpgrades ?? 0 : 0;
-            int maxSilk = inventoryShared ? pd?.silkMax ?? 0 : 0;
-            string signature = $"{scene}|{maxHealth}|{needle}|{maxSilk}|{sharedRosaries}|{sharedShards}";
+            string signature = DesyncSignatureBuilder.BuildStable(scene, pd, inventoryShared);
             _lastDesyncSignature = signature;
+            _desyncSignatureHistory.Record(round, signature);
             uint checksum = _desyncDetector.ComputeChecksumValue(signature);
 
             _desyncDetector.Update(now, checksum, round);

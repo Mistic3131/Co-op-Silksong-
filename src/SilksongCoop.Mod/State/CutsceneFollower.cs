@@ -388,6 +388,28 @@ namespace SilksongCoop.Mod.State
                     }
                 }
 
+                if (best != null) return best;
+
+                // Path fallback: the catalog path may use a different nesting than the live
+                // scene (e.g. Bonetown's Weakness Scene). Match the leaf object and FSM names
+                // in the active scene only.
+                var activeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+                for (int i = 0; i < all.Length; i++)
+                {
+                    var f = all[i];
+                    if (f == null || f.gameObject == null) continue;
+                    if (f.gameObject.scene != activeScene) continue;
+                    if (!string.Equals(f.FsmName, entry.Fsm, StringComparison.Ordinal)) continue;
+                    if (!string.Equals(f.gameObject.name, leaf, StringComparison.Ordinal)) continue;
+                    bool active = f.gameObject.activeInHierarchy;
+                    if (best == null || (active && !bestActive))
+                    {
+                        best = f;
+                        bestActive = active;
+                        if (active) break;
+                    }
+                }
+
                 return best;
             }
             catch

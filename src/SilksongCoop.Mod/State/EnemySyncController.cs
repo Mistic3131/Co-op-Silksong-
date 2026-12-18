@@ -183,39 +183,12 @@ namespace SilksongCoop.Mod.State
         private float _snapshotReconcileAt;
         private bool _forceSnapshotReconcile;
 
-        // Stage 1 enemy smoothing (client only). The host position is recorded per enemy and
-        // LateUpdate pulls the live transform toward the extrapolated host target instead of
-        // snapping it: no 4-unit hard corrections, no visible teleporting for normal drift.
-        // A hard snap remains only for genuinely huge divergence (different room/desync).
-        private const float RemoteEnemySmoothingSharpness = 14f;
-        private const float RemoteEnemyExtrapolationMaxAge = 0.35f;
-        private const float RemoteEnemySnapDistance = 8f;
-        private const float RemoteEnemyTrackStaleSeconds = 1.5f;
-        private const float PositionCorrectionLogInterval = 1f;
-        private float _lastPositionCorrectionLogAt = -1000f;
-
-        private struct RemoteEnemyPositionTrack
-        {
-            public HealthManager? Target;
-            public float TargetX;
-            public float TargetY;
-            public float VelX;
-            public float VelY;
-            public float UpdatedAt;
-        }
-
-        private readonly Dictionary<ulong, RemoteEnemyPositionTrack> _remoteEnemyPositions =
-            new Dictionary<ulong, RemoteEnemyPositionTrack>();
-        private readonly List<ulong> _remoteEnemyPositionRemovals = new List<ulong>();
-
+        // Position sync is disabled for enemies (mobs and bosses): the client never moves or
+        // snaps an enemy transform from host data. HP, death, drops and boss FSM phases are
+        // still replicated; PositionX/Y in packets is only a lookup hint for proximity matching.
         // Change-driven snapshot cadence for the host (4 Hz instead of 1 Hz). Entries are only
         // emitted when something changed, so the extra ticks add no traffic for idle enemies.
         private const float SnapshotTickInterval = 0.25f;
-
-        // Host-side position refresh threshold (world units): an alive, already-tracked enemy
-        // that moved further than this since its last sent position is re-emitted on the
-        // regular snapshot tick. Lowered from 1.5 to 0.75 for tighter mob tracking.
-        private const float PositionSendThreshold = 0.75f;
 
         // Boss FSM state sync (phases and animations). Bosses are PlayMaker FSMs that drive
         // both phases and their tk2d animations. The host is authoritative: the hash of its
@@ -306,7 +279,6 @@ namespace SilksongCoop.Mod.State
             _authorityMap.Clear();
             _keyCache = new ConditionalWeakTable<HealthManager, KeyHolder>();
             _lastSnapshot.Clear();
-            _remoteEnemyPositions.Clear();
             _bossStateMismatch.Clear();
             _bossSyncTargetCache.Clear();
             _mainBossFsmCache.Clear();
@@ -389,7 +361,6 @@ namespace SilksongCoop.Mod.State
             _service.Reset();
             _authorityMap.Clear();
             _lastSnapshot.Clear();
-            _remoteEnemyPositions.Clear();
             _bossStateMismatch.Clear();
             _bossSyncTargetCache.Clear();
             _mainBossFsmCache.Clear();
@@ -623,19 +594,10 @@ namespace SilksongCoop.Mod.State
                     if (!localHost && session?.RemotePeerId.HasValue == true &&
                         session.RemotePeerId.Value != sender)
                         return; // Only the host can authorize an unloaded death on a client.
-                    // The host is authoritative for every enemy it simulates. When the
-                    // enemy is not loaded there is no host HP to merge, so a client's kill
-                    // claim must at least prove that a damaging hit happened. A zero-damage
-                    // claim used to be cached and then applied as an authoritative snapshot
-                    // when the scene loaded, bypassing the hosted HP check entirely.
-                    // Only unique events from the current, unexpired encounter prove damage.
-                    if (localHost && totalClaimDamage <= 0)
-                    {
-                        SilksongCoopPlugin.LogWarn(
-                            $"[EnemySync] Ignored deferred client death claim for {packet.EnemyKey}: no damage");
-                        return;
-                    }
-
+                    // Cache the claim and decide when the enemy actually loads:
+                    // PumpPendingDeadEnemies applies mob deaths unconditionally and only gates
+                    // bosses on the damage proof. Rejecting here dropped legitimate client kills
+                    // of mobs the host never hit.
                     CachePendingDeadEnemy(
                         new EnemySnapshotEntry
                         {
@@ -667,7 +629,12 @@ namespace SilksongCoop.Mod.State
             RemoteHitPolicy policy;
             if (localHost)
             {
-                policy = RemoteHitPolicy.LocalHost;
+                // Bosses keep the shared-HP rules: a client's lethal claim is merged into the
+                // host's HP and only combined lethal damage confirms the kill. Regular mobs
+                // simulate independently on each peer, so a client's death claim is accepted
+                // outright even when the host never damaged that mob; non-lethal hits remain
+                // additive.
+                policy = IsBossSyncTarget(target) ? RemoteHitPolicy.LocalHost : RemoteHitPolicy.NoAuthority;
             }
             else if (!_service.HasFreshHostAuthority(packet.EnemyKey))
             {
@@ -736,7 +703,7 @@ namespace SilksongCoop.Mod.State
         /// The key of the object that died, or 0 when the target is still alive. The host
         /// uses it to broadcast a death for the object it actually resolved.
         /// </returns>
-        private ulong ApplyEnemyState(ulong enemyKey, HealthManager target, int hp, bool dead, bool authoritative, float entryX = 0f, float entryY = 0f, uint entryStateHash = 0)
+        private ulong ApplyEnemyState(ulong enemyKey, HealthManager target, int hp, bool dead, bool authoritative, uint entryStateHash = 0)
         {
             if (target == null || target.GetIsDead()) return 0;
 
@@ -746,7 +713,6 @@ namespace SilksongCoop.Mod.State
                 {
                     if (dead || hp <= 0)
                     {
-                        _remoteEnemyPositions.Remove(enemyKey);
                         // Prefer the target's own key over a proximity-match packet key.
                         ulong actualKey = GetFreshKey(target);
                         if (actualKey != 0) enemyKey = actualKey;
@@ -794,23 +760,13 @@ namespace SilksongCoop.Mod.State
                         NotifyBossTookDamage(target);
                     }
 
-                    // Host-authoritative enemy position (client only). Record the host target;
-                    // LateUpdate smoothly pulls the live transform toward it (velocity
-                    // extrapolated), so mobs glide to the host's position instead of jumping.
+                    // Host-authoritative boss phase/animation alignment (client only, bosses only).
+                    // Regular mobs keep their own local AI and FSM: aligning their FSM states
+                    // made them stutter/teleport when the two simulations diverged. Position is
+                    // never applied from host data for any enemy.
                     if (authoritative &&
                         _plugin?.SessionState?.IsHost != true &&
-                        target != null && target.hp > 0 && !target.GetIsDead() &&
-                        target.gameObject != null && target.gameObject.activeInHierarchy &&
-                        (entryX != 0f || entryY != 0f))
-                    {
-                        RecordRemoteEnemyPosition(enemyKey, target, entryX, entryY, Time.unscaledTime);
-                    }
-
-                    // Host-authoritative boss phase/animation alignment (client only).
-                    // Host-authoritative FSM alignment for every enemy (bosses and regular mobs).
-                    if (authoritative &&
-                        _plugin?.SessionState?.IsHost != true &&
-                        entryStateHash != 0 && target != null)
+                        entryStateHash != 0 && target != null && IsBossSyncTarget(target))
                     {
                         TrackBossState(enemyKey, target, entryStateHash);
                     }
@@ -824,97 +780,6 @@ namespace SilksongCoop.Mod.State
             return 0;
         }
 
-        /// <summary>
-        /// Stores the latest authoritative host position for an enemy and estimates its
-        /// velocity from consecutive snapshots (used for short extrapolation while the next
-        /// snapshot is in flight).
-        /// </summary>
-        private void RecordRemoteEnemyPosition(ulong enemyKey, HealthManager target, float x, float y, float now)
-        {
-            float vx = 0f, vy = 0f;
-            if (_remoteEnemyPositions.TryGetValue(enemyKey, out var previous))
-            {
-                float dt = now - previous.UpdatedAt;
-                if (dt > 0.02f && dt <= 1.5f)
-                {
-                    vx = Mathf.Clamp((x - previous.TargetX) / dt, -25f, 25f);
-                    vy = Mathf.Clamp((y - previous.TargetY) / dt, -25f, 25f);
-                    vx = previous.VelX * 0.5f + vx * 0.5f;
-                    vy = previous.VelY * 0.5f + vy * 0.5f;
-                }
-            }
-            _remoteEnemyPositions[enemyKey] = new RemoteEnemyPositionTrack
-            {
-                Target = target,
-                TargetX = x,
-                TargetY = y,
-                VelX = vx,
-                VelY = vy,
-                UpdatedAt = now
-            };
-        }
-
-        // Runs after normal Update/physics so the smoothed position wins over AI root motion.
-        private void LateUpdate()
-        {
-            if (_remoteEnemyPositions.Count == 0) return;
-            var plugin = _plugin;
-            if (plugin?.SessionState?.IsConnected != true || plugin.SessionState.IsHost == true) return;
-            UpdateRemoteEnemyPositions();
-        }
-
-        private void UpdateRemoteEnemyPositions()
-        {
-            float now = Time.unscaledTime;
-            float dt = Time.unscaledDeltaTime;
-            if (dt <= 0f || dt > 0.25f) dt = 0.016f;
-            float blend = 1f - Mathf.Exp(-RemoteEnemySmoothingSharpness * dt);
-            _remoteEnemyPositionRemovals.Clear();
-
-            foreach (var pair in _remoteEnemyPositions)
-            {
-                var track = pair.Value;
-                var target = track.Target;
-                if (target == null || target.gameObject == null || !target.gameObject.activeInHierarchy ||
-                    target.GetIsDead() || target.hp <= 0 || now - track.UpdatedAt > RemoteEnemyTrackStaleSeconds)
-                {
-                    _remoteEnemyPositionRemovals.Add(pair.Key);
-                    continue;
-                }
-
-                try
-                {
-                    var tf = target.transform;
-                    float age = Mathf.Clamp(now - track.UpdatedAt, 0f, RemoteEnemyExtrapolationMaxAge);
-                    float tx = track.TargetX + track.VelX * age;
-                    float ty = track.TargetY + track.VelY * age;
-                    float dx = tx - tf.position.x;
-                    float dy = ty - tf.position.y;
-                    float sqr = dx * dx + dy * dy;
-                    if (sqr > RemoteEnemySnapDistance * RemoteEnemySnapDistance)
-                    {
-                        tf.position = new Vector3(tx, ty, tf.position.z);
-                        if (now - _lastPositionCorrectionLogAt >= PositionCorrectionLogInterval)
-                        {
-                            _lastPositionCorrectionLogAt = now;
-                            SilksongCoopPlugin.LogInfo($"[EnemySync] Snapped remote enemy {pair.Key} to host position (distance={Mathf.Sqrt(sqr):F1})".Replace(',', '.'));
-                        }
-                    }
-                    else if (sqr > 0.0001f)
-                    {
-                        tf.position = new Vector3(tf.position.x + dx * blend, tf.position.y + dy * blend, tf.position.z);
-                    }
-                }
-                catch
-                {
-                    _remoteEnemyPositionRemovals.Add(pair.Key);
-                }
-            }
-
-            for (int i = 0; i < _remoteEnemyPositionRemovals.Count; i++)
-                _remoteEnemyPositions.Remove(_remoteEnemyPositionRemovals[i]);
-            _remoteEnemyPositionRemovals.Clear();
-        }
         /// <summary>
         /// FNV-1a 32-bit over "fsmName\u0001stateName". 0 is reserved for "unknown".
         /// </summary>
@@ -1337,7 +1202,6 @@ namespace SilksongCoop.Mod.State
         {
             RefreshSaveScope();
             _lastSnapshot.Clear();
-            _remoteEnemyPositions.Clear();
             _bossStateMismatch.Clear();
             _bossSyncTargetCache.Clear();
             _mainBossFsmCache.Clear();
@@ -1406,30 +1270,20 @@ namespace SilksongCoop.Mod.State
                 bool known = _lastSnapshot.TryGetValue(key, out var last);
                 bool wasDead = known && last.Dead;
 
-                // Alive, tracked enemies whose position drifted noticeably from the last
-                // position sent are refreshed on the regular tick. Dead enemies never
-                // trigger position sends (death itself is sent once).
-                bool moved = false;
-                if (known && !dead && !wasDead)
-                {
-                    Vector3 currentPosition = hm.transform.position;
-                    float dx = currentPosition.x - last.X;
-                    float dy = currentPosition.y - last.Y;
-                    moved = dx * dx + dy * dy > PositionSendThreshold * PositionSendThreshold;
-                }
-
-                // FSM state hash for every alive enemy (bosses + ordinary mobs): lets the client
-                // align phases/animations even when HP and position did not change. Dead enemies keep 0.
+                // FSM state hash for boss sync targets only: lets the client align boss
+                // phases/animations even when HP did not change. Regular mobs keep their
+                // local AI/FSM, and dead enemies keep stateHash 0.
                 uint stateHash = 0;
-                if (!dead)
+                if (!dead && IsBossSyncTarget(hm))
                     stateHash = ComputeBossStateHash(hm);
                 bool stateChanged = known && !dead && !wasDead && stateHash != 0 && stateHash != last.StateHash;
 
                 // The policy is shared with Core tests: first-seen, damaged, changed,
-                // moved, state-changed and newly-dead enemies are sent; a reconciliation pass
-                // sends everything.
+                // state-changed and newly-dead enemies are sent; a reconciliation pass sends
+                // everything. Position is no longer a resend trigger: mobs live their own
+                // local AI and the client never applies host positions.
                 if (!EnemySnapshotSendPolicy.ShouldSend(
-                        reconcile, known, last.Hp, hp, initHp, dead, wasDead, moved, stateChanged))
+                        reconcile, known, last.Hp, hp, initHp, dead, wasDead, false, stateChanged))
                 {
                     continue;
                 }
@@ -1672,7 +1526,7 @@ namespace SilksongCoop.Mod.State
 
                 RemovePendingDeadEnemy(entry.EnemyKey);
                 _unloadedEnemyDamage.Forget(entry.EnemyKey);
-                ulong snapApplied = ApplyEnemyState(entry.EnemyKey, target, entry.Hp, entry.IsDead, authoritative: true, entryX: entry.PositionX, entryY: entry.PositionY, entryStateHash: entry.StateHash);
+                ulong snapApplied = ApplyEnemyState(entry.EnemyKey, target, entry.Hp, entry.IsDead, authoritative: true, entryStateHash: entry.StateHash);
                 if (entry.IsDead && snapApplied == 0 && target != null && !target.GetIsDead())
                 {
                     // The snapshot was accepted by the service but the death did not take on
@@ -1749,7 +1603,6 @@ namespace SilksongCoop.Mod.State
             _sceneHandle = sceneHandle;
             _keyCache = new ConditionalWeakTable<HealthManager, KeyHolder>();
             _lastSnapshot.Clear();
-            _remoteEnemyPositions.Clear();
             _bossStateMismatch.Clear();
             _bossSyncTargetCache.Clear();
             _mainBossFsmCache.Clear();
@@ -1886,18 +1739,6 @@ namespace SilksongCoop.Mod.State
             foreach (var pair in _pendingDeadEnemies)
             {
                 var pending = pair.Value;
-                // The live damage ledger expires its proofs after 60 s. A deferred claim
-                // carries the damage it was proven with when it was cached, so a host that
-                // reaches the boss room late still honours a legitimate kill instead of
-                // dropping it (which left the boss alive for the host).
-                int ledgerDamage = _unloadedEnemyDamage.GetDamage(pending.Entry.EnemyKey, NetworkClock.NowMs);
-                int provenDamage = Math.Max(ledgerDamage, (int)pending.Damage);
-                if (pending.FromRemoteClaim && _plugin?.SessionState?.IsHost == true &&
-                    provenDamage <= 0)
-                {
-                    (resolved ??= new List<ulong>()).Add(pair.Key);
-                    continue;
-                }
                 // Pending deaths belong to a specific enemy in a scene that was not loaded
                 // when the packet arrived. Only an exact key match may apply them; the
                 // proximity fallback could otherwise kill an unrelated enemy in the scene
@@ -1909,18 +1750,26 @@ namespace SilksongCoop.Mod.State
                     allowProximity: false);
                 if (target == null) continue;
 
-                // Defense in depth for claims cached by older code paths: the host will
-                // not apply a deferred client death that carries no damage proof, nor one
-                // whose damage is insufficient to kill the enemy as it is loaded now.
+                // The live damage ledger expires its proofs after 60 s. A deferred claim
+                // carries the damage it was proven with when it was cached, so a host that
+                // reaches the boss room late still honours a legitimate kill instead of
+                // dropping it (which left the boss alive for the host).
+                int ledgerDamage = _unloadedEnemyDamage.GetDamage(pending.Entry.EnemyKey, NetworkClock.NowMs);
+                int provenDamage = Math.Max(ledgerDamage, (int)pending.Damage);
+
+                // The damage proof gates bosses only. Regular mobs simulate independently on
+                // each peer: a client's kill must be applied on the host even if the host never
+                // damaged that mob (previously dropped as "no damage"/"insufficient damage").
+                // Bosses keep the proof check so a client cannot declare a boss dead without
+                // having dealt the damage.
                 if (_plugin?.SessionState?.IsHost == true &&
-                    pending.FromRemoteClaim)
+                    pending.FromRemoteClaim && IsBossSyncTarget(target))
                 {
-                    int totalDamage = provenDamage;
-                    bool reject = totalDamage <= 0;
-                    if (!reject && target != null)
+                    bool reject = provenDamage <= 0;
+                    if (!reject)
                     {
                         int currentHp = target.hp;
-                        if (currentHp > 0 && totalDamage < currentHp)
+                        if (currentHp > 0 && provenDamage < currentHp)
                             reject = true;
                     }
                     if (reject)

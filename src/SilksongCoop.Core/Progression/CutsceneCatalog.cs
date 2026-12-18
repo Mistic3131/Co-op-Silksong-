@@ -53,10 +53,14 @@ namespace SilksongCoop.Core.Progression
             // ---- Story / greetings / transitions ----
             list.Add(E("opening", S("Tut_01"), "Tutorial Intro Cutscene", "Control", S("Hornet Down"), follow: false));
             list.Add(E("weakness_scene", S("Tut_01", "Tut_03"), "Weakness Scene", "Control", S("Take Control"), follow: false));
-            // Bonetown's Churchkeeper intro is already handled by StorySkipHooks (mirrored flags);
-            // not followed so the flag-driven skip cannot race a followed FSM.
+            // Bone Bottom's first entry: the Churchkeeper's hail, Hornet's collapse (its own
+            // Weakness Scene, gate flag churchKeeperIntro) and the talk that follows are one
+            // room FSM; the room follows it so both players watch the same collapse together
+            // (StorySkipHooks still disarms it when the flag arrives for a late joiner).
             list.Add(E("churchkeeper_intro", S("Bonetown"), "Churchkeeper Intro Scene", "Control",
-                S("Wait for Hero Grounded"), follow: false, release: "End"));
+                S("Wait for Hero Grounded"), follow: true, release: "End"));
+            list.Add(E("bonetown_weakness", S("Bonetown"), "Weakness Scene", "Control",
+                S("Take Control"), follow: true, release: "Resume"));
             list.Add(E("bellhart_arrival", S("Belltown"), "Cinematic Player", "Cutscene Control", S("Init"), follow: false));
             list.Add(E("bellhart_web", S("Belltown"), "Webbed Hero", "Web Control", S("Take Control"), follow: false));
             // The fall into Greymoor: one hero crashes through Bone_East_11's floor; the others follow.

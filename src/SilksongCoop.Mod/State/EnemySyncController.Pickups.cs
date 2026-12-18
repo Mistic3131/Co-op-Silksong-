@@ -136,25 +136,36 @@ namespace SilksongCoop.Mod.State
                 return;
             }
 
-            SyncDiagnostics.PickupClaimsMissed++;
             if (stableDrop)
             {
                 // The partner collected an enemy drop before its replica exists here
                 // (EnemyDropSync and CurrencySync travel on different channels). Remember
-                // the claim so the incoming drop packet skips spawning that replica.
-                RememberPendingDropClaim(key);
-                SyncDiagnostics.Note("[DropSync] pending drop claim; replica not spawned yet");
-                SilksongCoopPlugin.LogInfo($"[DropSync] Pending claim {key:X16}: replica not spawned yet, will skip it");
+                // the claim so the incoming drop packet skips spawning that replica. This is
+                // a deferred claim, not a miss: do not bump PickupClaimsMissed, and log only
+                // the first time a key becomes pending (repeats just refresh its TTL).
+                if (RememberPendingDropClaim(key))
+                {
+                    SyncDiagnostics.Note("[DropSync] pending drop claim; replica not spawned yet");
+                    SilksongCoopPlugin.LogInfo($"[DropSync] Pending claim {key:X16}: replica not spawned yet, will skip it");
+                }
                 return;
             }
-            if (persistent) return;
+            if (persistent)
+            {
+                SyncDiagnostics.PickupClaimsMissed++;
+                return;
+            }
 
             // Legacy position-derived dynamic drops (not bound to an enemy death entry):
             // the two local copies sit at different positions so their position keys never
             // match. Remove the nearest active dynamic drop of the same currency around the
             // reported pickup position instead. Placed/persistent pickups have a stable id
             // key: when that exact key did not match there is nothing to fall back to.
-            if (float.IsNaN(x) || float.IsNaN(y) || float.IsInfinity(x) || float.IsInfinity(y)) return;
+            if (float.IsNaN(x) || float.IsNaN(y) || float.IsInfinity(x) || float.IsInfinity(y))
+            {
+                SyncDiagnostics.PickupClaimsMissed++;
+                return;
+            }
             var nearby = FindNearestDynamicPickup(ScanPickups(), currency, x, y, PickupClaimProximityRadius);
             if (nearby != null && BindDynamicPickup(currency, key, nearby))
             {
@@ -164,7 +175,9 @@ namespace SilksongCoop.Mod.State
                 SyncDiagnostics.Note("[PickupSync] proximity claim removed nearest " +
                     (currency == Core.Protocol.Packets.CurrencyType.ShellShards ? "ShellShard" : "GeoControl") +
                     " (near=" + SyncDiagnostics.PickupClaimsProximity + ")");
+                return;
             }
+            SyncDiagnostics.PickupClaimsMissed++;
         }
 
         private bool BindDynamicPickup(CoopCurrencyType currency, ulong key, CurrencyObjectBase pickup)
