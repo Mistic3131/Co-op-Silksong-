@@ -1,0 +1,300 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      require_mod:
+        description: Fail if the protected Mod build does not run successfully
+        type: boolean
+        default: false
+
+# A newer commit on the same branch makes the previous run obsolete. This frees both
+# hosted minutes and the single self-hosted Mod runner for the latest revision.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+
+jobs:
+  core:
+    name: Core - build + tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'nuget.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore solution
+        run: dotnet restore SilksongCoop.Headless.slnf --locked-mode
+
+      - name: Build solution (headless)
+        run: dotnet build SilksongCoop.Headless.slnf -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run tests
+        run: >-
+          dotnet test tests/SilksongCoop.Tests/SilksongCoop.Tests.csproj
+          -c Release
+          --logger "trx;LogFileName=results.trx"
+          --results-directory "${{ runner.temp }}/test-results"
+          --blame-hang --blame-hang-timeout 5m
+
+      - name: Run production source runtime checks
+        run: >-
+          dotnet run --project tests/SilksongCoop.RuntimeChecks/SilksongCoop.RuntimeChecks.csproj
+          -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run production Mod source checks
+        run: >-
+          dotnet run --project tests/SilksongCoop.ModSourceChecks/SilksongCoop.ModSourceChecks.csproj
+          -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run production wallet retry checks
+        run: >-
+          dotnet run --project tests/SilksongCoop.WalletPumpChecks/SilksongCoop.WalletPumpChecks.csproj
+          -c Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Run production session lifecycle checks
+        run: >-
+          dotnet run --project tests/SilksongCoop.SolSessionChecks/SilksongCoop.SolSessionChecks.csproj
+          -c Release --no-build
+
+      - name: Run reliability soak smoke
+        run: >-
+          dotnet run --project tools/SilksongCoop.Soak -c Release --no-restore --
+          1337 15 "${{ runner.temp }}/soak-smoke.json" "${{ github.sha }}"
+
+      - name: Upload reliability soak smoke report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: soak-smoke-${{ matrix.os }}
+          path: '${{ runner.temp }}/soak-smoke.json'
+          if-no-files-found: warn
+
+      - name: Verify test results
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          trx="${RUNNER_TEMP}/test-results/results.trx"
+          if [ ! -f "$trx" ]; then
+            echo "::error::results.trx was not produced at the expected path; the test run cannot be trusted"
+            exit 1
+          fi
+          if grep -q 'outcome="NotExecuted"' "$trx"; then
+            echo "::error::tests were reported as NotExecuted; inspect the uploaded results.trx"
+            exit 1
+          fi
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: test-results-${{ matrix.os }}
+          path: '${{ runner.temp }}/test-results/results.trx'
+          if-no-files-found: error
+
+  release-metadata:
+    name: Release metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check release metadata
+        shell: pwsh
+        run: ./scripts/preflight-release.ps1 -MetadataOnly
+
+  benchmarks:
+    name: Benchmarks - dry smoke
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj', 'nuget.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore benchmark project
+        run: dotnet restore tools/SilksongCoop.Benchmarks/SilksongCoop.Benchmarks.csproj --locked-mode
+
+      - name: Run BenchmarkDotNet dry job
+        run: >-
+          dotnet run --project tools/SilksongCoop.Benchmarks -c Release --no-restore --
+          --filter "*" --job dry
+
+  mod:
+    name: Mod - compile against game assemblies (self-hosted)
+    # Game assemblies (Assembly-CSharp.dll, UnityEngine.*, TeamCherry.*) are proprietary
+    # and cannot be committed or downloaded on a hosted runner, so the Mod project can
+    # only be compiled on the self-hosted runner that has Silksong installed.
+    #
+    # Only the protected master branch and release tags may execute on the persistent
+    # game runner. Keep the job opt-in until a Silksong runner is registered. Otherwise
+    # every push queues indefinitely and leaves a pending deployment in GitHub.
+    if: vars.SILKSONG_MOD_RUNNER_ENABLED == 'true' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, linux, silksong]
+    timeout-minutes: 30
+    environment: silksong-mod-build
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-mod-${{ hashFiles('**/*.csproj', 'nuget.config') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-mod-
+            ${{ runner.os }}-nuget-
+
+      - name: Validate Managed directory
+        env:
+          MANAGED_DIR: ${{ vars.SILKSONG_MANAGED_DIR }}
+        run: |
+          if [ -z "$MANAGED_DIR" ]; then
+            echo "::error::SILKSONG_MANAGED_DIR repository variable is not set"
+            exit 1
+          fi
+          case "$MANAGED_DIR" in
+            /home/*|/opt/*|/usr/local/*)
+              ;;
+            *)
+              echo "::error::SILKSONG_MANAGED_DIR must be an absolute path under /home, /opt, or /usr/local"
+              exit 1
+              ;;
+          esac
+          case "$MANAGED_DIR" in
+            *$GITHUB_WORKSPACE*|*$RUNNER_WORKSPACE*)
+              echo "::error::SILKSONG_MANAGED_DIR must not be inside the workspace"
+              exit 1
+              ;;
+          esac
+          test -f "$MANAGED_DIR/Assembly-CSharp.dll" || { echo "::error::Assembly-CSharp.dll not found in $MANAGED_DIR"; exit 1; }
+          test -f "$MANAGED_DIR/UnityEngine.CoreModule.dll" || { echo "::error::UnityEngine.CoreModule.dll not found in $MANAGED_DIR"; exit 1; }
+          test -f "$MANAGED_DIR/TeamCherry.TK2D.dll" || { echo "::error::TeamCherry.TK2D.dll not found in $MANAGED_DIR"; exit 1; }
+
+      - name: Run full release preflight against game assemblies
+        env:
+          ManagedDir: ${{ vars.SILKSONG_MANAGED_DIR }}
+        shell: pwsh
+        run: ./scripts/preflight-release.ps1
+
+      - name: Package stable tag and record verification
+        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        env:
+          ManagedDir: ${{ vars.SILKSONG_MANAGED_DIR }}
+          SILKSONG_GAME_BUILD: ${{ vars.SILKSONG_GAME_BUILD }}
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)$') {
+            throw 'Stable release tags must use vX.Y.Z.'
+          }
+          $version = $Matches[1]
+          if ($env:SILKSONG_GAME_BUILD -notmatch '^[1-9]\d*$') {
+            throw 'Set SILKSONG_GAME_BUILD to the Steam build ID installed on the runner.'
+          }
+          $dist = Join-Path $env:RUNNER_TEMP "silksong-stable-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          ./scripts/package-release.ps1 -NoRestore -OutputDir $dist
+          ./scripts/verify-artifacts.ps1 -Version $version -Directory $dist -ExpectedCommit $env:GITHUB_SHA
+          $gameAssembly = Join-Path $env:ManagedDir 'Assembly-CSharp.dll'
+          $sums = Join-Path $dist "SilksongCoop_v${version}_SHA256SUMS.txt"
+          @{
+            tag = $env:GITHUB_REF_NAME
+            commit = $env:GITHUB_SHA
+            game_build = $env:SILKSONG_GAME_BUILD
+            game_assembly_sha256 = (Get-FileHash -LiteralPath $gameAssembly).Hash.ToLowerInvariant()
+            os = "$env:RUNNER_OS/$env:RUNNER_ARCH"
+            verified_at = (Get-Date).ToUniversalTime().ToString('o')
+            mod_build = 'pass'
+            game_bindings = 'pass'
+            core_and_adapter_tests = 'pass'
+            archive_verification = 'pass'
+            manifest_sha256 = (Get-FileHash -LiteralPath $sums).Hash.ToLowerInvariant()
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dist 'build-evidence.json')
+          "Stable tag $env:GITHUB_REF_NAME compiled and packaged at $env:GITHUB_SHA against Steam build $env:SILKSONG_GAME_BUILD on $env:RUNNER_OS/$env:RUNNER_ARCH." >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload stable archives and build evidence
+        if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: silksong-stable
+          path: ${{ runner.temp }}/silksong-stable-${{ github.run_id }}-${{ github.run_attempt }}/
+          if-no-files-found: error
+
+  mod-status:
+    name: Mod build status
+    if: always()
+    needs: mod
+    runs-on: ubuntu-latest
+    env:
+      MOD_RESULT: ${{ needs.mod.result }}
+      REQUIRE_MOD: ${{ inputs.require_mod == true || (github.ref_type == 'tag' && !contains(github.ref_name, '-')) }}
+    steps:
+      - name: Report Mod build coverage
+        shell: bash
+        run: |
+          case "$MOD_RESULT" in
+            success)
+              echo "Mod compiled against game assemblies and passed release preflight." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            skipped)
+              echo "Mod build skipped. The protected Silksong runner is disabled or this ref is ineligible." >> "$GITHUB_STEP_SUMMARY"
+              if [ "$REQUIRE_MOD" = true ]; then
+                echo "::error::This run requires a successful game-backed Mod build. Stable release is blocked when that build is skipped."
+                exit 1
+              fi
+              echo "::warning::Mod compilation was skipped. The game-backed Mod build did not run for this ref, so game-binding regressions are not covered by this run."
+              ;;
+            *)
+              echo "Mod build result: $MOD_RESULT" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Mod build result: $MOD_RESULT"
+              exit 1
+              ;;
+          esac
