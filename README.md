@@ -6,7 +6,7 @@
 
 This fork keeps the upstream co-op core and adds its own fixes and features. Own work started
 on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol **v15**): the
-first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.15 (coopfix33, local build)**; the first public release is 4.1.13 (coopfix31).
+first fork build was `4.0.4-beta-coopfix`, the current public release is **4.1.16 (coopfix34)**; the first public release was 4.1.13 (coopfix31).
 Everything changed since 4.0.4-beta is listed in [FORK-CHANGELOG.md](FORK-CHANGELOG.md);
 upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,7 +18,7 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.15` / `coopfix33` (2026-12-18, unreleased) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.16` / `coopfix34` (2026-12-18, released) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
 | Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal removed; protocol stays v15) |
 
@@ -53,12 +53,14 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
 ## Status
 
-- Version **4.1.13 / coopfix31**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
-- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2140/2140**,
-  BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 49.
-- A live two-player game session has **not** been run for 4.1.13 yet. Treat the latest
-  coop-fix build as a candidate until it is played through.
-- Published as the first public release: [v4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13).
+- Version **4.1.16 / coopfix34**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2425/2425**,
+  BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 50.
+- 4.1.16 is the build after the 4.1.15 two-player test of 18.12 (Rebind cocoon, lever sync and
+  guest save fixes); a live two-player session on 4.1.16 itself is still to be played — treat it
+  as the current release candidate until then.
+- Published: [v4.1.16 (coopfix34)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.16);
+  the first public release was [v4.1.13 (coopfix31)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.13).
 
 ## Beta releases
 

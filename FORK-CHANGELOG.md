@@ -5,8 +5,8 @@ This repository is a fork of [Nirok85/silksong-coop-mod](https://github.com/Niro
 
 Own work began on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol
 v15, `docs/protocol-v15.md`). The first fork build is `4.0.4-beta-coopfix`; the series
-continues through `coopfix32` (in progress, local only), after `coopfix31` which is the first
-public release **4.1.13**. Upstream history up to 4.0.4-beta is in
+continues through `coopfix34` (4.1.16, the current public release); the first public release
+was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 [CHANGELOG.md](CHANGELOG.md) and was not rewritten.
 
 > Status of 4.1.13: builds cleanly (0 warnings / 0 errors) and passes the local test and
@@ -18,7 +18,8 @@ public release **4.1.13**. Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
-| 4.1.15 (unreleased, local) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
+| 4.1.16 (published) | coopfix34 | 18.12 | fixes after the 4.1.15 live test: Rebind cocoon — host Down carries cocoon X/Y + window (guest sees the host's cocoon), freed hero restored with ≥1 mask + 1.5 s grace, stale Down right after Freed ignored, all hero lock states cleared; lever sync built on the game's own `Lever.Hit`/`Execute` (doesNotActivate/trapdoor levers broadcast, one-shot pulses transient, `Lever_tk2d`/`BridgeLever`); guest keeps its own save slot and saves once after the session ends (guest save guard removed) |
+| 4.1.15 (unreleased) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
 | 4.1.14 (unreleased) | coopfix32 | 18.12 | in-game chat + host `/set` rules, boss co-op (wait for everyone in arena, HP scaling 150/200/250%, 15 Act 1 bosses, wave arenas), down-and-back in boss fights, Rebind cocoon rescue, shared wallet cocoon, shops/quest rewards once for all, Waiting Room + synced start, host auto-save, personal bench/loadout, dress colour + name tags, Act 1 shared cutscenes, personal rides; F8 partner ping removed; shared story flags; power resilience (null guards around optional systems) |
 | 4.1.13 | coopfix31 | 18.12 | map partner marker fix, fast travel + benches/pins/Bay locations sync (0x60), Bone Bottom churchkeeper intro skip, Moss Mother gate fix, drop "x2 loot" fix, no disconnect when loading a save from the menu |
 | 4.1.12 | coopfix30 | 18.12 | code-review fixes, F8 partner call, save-backup button, auto diagnostics bundle on session end |
@@ -37,6 +38,52 @@ public release **4.1.13**. Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.16 / coopfix34 (18.12.2026, published)
+
+Release after the 4.1.15 two-player test of 18.12. Build 0 warnings / 0 errors, xUnit
+2425/2425, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Published as GitHub release
+`v4.1.16`.
+
+- **Rebind cocoon rescue**:
+  - The host's own Down news now carries the cocoon position and window (`RebindNews.X/Y`,
+    `RebindRooms.Down(..., x, y)`, `BroadcastNews`): a guest previously received `X=0, Y=0,
+    WindowSeconds=0` and drew the host's cocoon at the world origin (off the room), so the
+    host's cocoon could not be found or reached.
+  - A freed/risen hero is always put back with at least one mask (`RebindRule.RestoreHealth`,
+    `EnsureAliveAfterRestore`: `AddHealth` with a direct `PlayerData.health` fallback if a hook
+    swallowed it) and starts invulnerable. `Restore()` used to leave health at 0; the game's
+    death catch called `Die` on the next frame, which opened a new cocoon — the cocoon
+    "disappeared for a second and came back" while the friend really died.
+  - 1.5 s restore grace (`RebindRule.InRestoreGrace`): a lethal `Die` call right after being
+    freed is swallowed (heals instead), and a stale/duplicated Down within the grace after a
+    Freed is ignored by the host and by peers; a duplicate Down for the same cocoon no longer
+    restarts its look.
+  - `RestoreHeroVisuals` clears every `HeroLockStates` (`HeroLockStates.All`) instead of only
+    gravity/control; the restore log now prints `health A->B` and the rescue heal.
+- **Lever sync**:
+  - `Lever.Hit`/`Lever_tk2d.Hit` postfixes check the hit result (`IHitResponder.Response !=
+    None`) instead of the `activated` flag: `doesNotActivate` levers (trapdoor levers in
+    `Bone_East_12`, `Room_Forge`, `Mosstown_01`) never set `activated`, so their hits were
+    dropped before. Such one-shot pulses carry `StateRevision = 1`
+    (`WorldEventPacket.TransientLeverRevision` / `IsTransientLeverPulse`), are not written
+    to or deduplicated against the room history and are not queued as pending events of
+    another scene; the wire format and protocol v15 are unchanged.
+  - The receiving peer replays the game's own `Lever.Hit`/`Lever_tk2d.Hit` with a synthetic
+    hit instance (`IsFirstHit`, `IsNailTag=true`, `AttackType=Generic` — keeps
+    `IsNailDamage` true without recoiling the receiving hero; `canHitTrigger` is cleared
+    while the call runs). This reproduces `OnHit`, the hit animation and `Execute()`
+    (`Open`/`"OPEN"`, `OnActivated`) instead of `SetActivated()` (`Opened`/`ACTIVATE`).
+    The old manual path remains as a fallback; `BridgeLever` plays `"Lever Hit"`;
+    `PersistLeverState` writes the `PersistentBoolItem` after a successful `Hit()` as well.
+- **Guest save no longer rolls back**:
+  - The 4.1.14 guest save guard (every guest disk save suppressed while connected) is
+    removed: the guest plays in its own loaded save, so the game's bench/death/quest/quit
+    saves write the guest's own slot again.
+  - When a guest session ends (host left, timeout, disconnect) the guest saves its own slot
+    once as soon as the hero is in control (`HostAutoSaveSchedule.ShouldSaveGuestAfterSession`,
+    up to 120 s; log `[AutoSave] Guest session ended; will save profile N` /
+    `Guest save after session end`). Host auto-save is unchanged.
 
 ## 4.1.15 / coopfix33 (18.12.2026, unreleased local build)
 
