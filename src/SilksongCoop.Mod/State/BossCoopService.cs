@@ -60,6 +60,7 @@ namespace SilksongCoop.Mod.State
 
         private static bool _installed;
         private static bool _subscribedRules;
+        private static bool _subscribedTeamWipe;
         private static readonly Dictionary<ulong, PeerInfo> Peers = new Dictionary<ulong, PeerInfo>();
         private static readonly Dictionary<int, ScaledRecord> ScaledHp = new Dictionary<int, ScaledRecord>();
         private static FieldInfo? _initHpField;
@@ -123,6 +124,15 @@ namespace SilksongCoop.Mod.State
                     _subscribedRules = true;
                     CoopRules.Changed += OnRulesChanged;
                 }
+                // A team wipe ends the active boss fight as lost (down/revive flow may not call
+                // NotifyTeamWipe itself): the host broadcasts State lost and every side clears
+                // its fight state.
+                if (!_subscribedTeamWipe)
+                {
+                    _subscribedTeamWipe = true;
+                    var death = SilksongCoopPlugin.Instance?.DeathCoordinator;
+                    if (death != null) death.OnTeamWipeTriggered += NotifyTeamWipe;
+                }
                 SilksongCoopPlugin.LogInfo($"{Prefix} service installed (BossCoop 0x62 handler registered)");
             }
             catch (Exception ex)
@@ -142,6 +152,16 @@ namespace SilksongCoop.Mod.State
             {
                 _subscribedRules = false;
                 try { CoopRules.Changed -= OnRulesChanged; }
+                catch { }
+            }
+            if (_subscribedTeamWipe)
+            {
+                _subscribedTeamWipe = false;
+                try
+                {
+                    var death = SilksongCoopPlugin.Instance?.DeathCoordinator;
+                    if (death != null) death.OnTeamWipeTriggered -= NotifyTeamWipe;
+                }
                 catch { }
             }
             ResetAll();
