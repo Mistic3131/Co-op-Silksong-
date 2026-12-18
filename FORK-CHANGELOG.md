@@ -18,6 +18,7 @@ public release **4.1.13**. Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.15 (unreleased, local) | coopfix33 | 18.12 | fixes after the 4.1.14 live test: enemy position sync removed (mobs keep their own AI; boss FSM alignment only for bosses), deferred death claims for mobs accepted, pending-claim log spam fixed; desync checksum ignores delta currency (stable signature, 3 confirmations, round history); Bonetown churchkeeper collapse + weakness cutscene shared in the room |
 | 4.1.14 (unreleased) | coopfix32 | 18.12 | in-game chat + host `/set` rules, boss co-op (wait for everyone in arena, HP scaling 150/200/250%, 15 Act 1 bosses, wave arenas), down-and-back in boss fights, Rebind cocoon rescue, shared wallet cocoon, shops/quest rewards once for all, Waiting Room + synced start, host auto-save, personal bench/loadout, dress colour + name tags, Act 1 shared cutscenes, personal rides; F8 partner ping removed; shared story flags; power resilience (null guards around optional systems) |
 | 4.1.13 | coopfix31 | 18.12 | map partner marker fix, fast travel + benches/pins/Bay locations sync (0x60), Bone Bottom churchkeeper intro skip, Moss Mother gate fix, drop "x2 loot" fix, no disconnect when loading a save from the menu |
 | 4.1.12 | coopfix30 | 18.12 | code-review fixes, F8 partner call, save-backup button, auto diagnostics bundle on session end |
@@ -36,6 +37,33 @@ public release **4.1.13**. Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.15 / coopfix33 (18.12.2026, unreleased local build)
+
+Local candidate after the 4.1.14 two-player test of 18.12. Build 0 warnings / 0 errors,
+xUnit 2413/2413, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Not pushed to GitHub.
+
+- **Mobs no longer lag or teleport in a shared room**: the client never moves or snaps an
+  enemy transform from host data anymore (position smoothing/extrapolation and the 8-unit
+  hard snap removed; the host no longer re-sends on movement). Regular mobs simulate their
+  own AI/FSM on every peer; HP, death, drops and pickup claims are still replicated.
+  Boss FSM phase alignment (`Aligned boss ... state X -> Y`) is now applied to boss sync
+  targets only.
+- **Deferred death claims**: a client's kill of a regular mob is applied on the host even
+  when the host never damaged that mob (was `Ignored ... no damage` / `Dropped ...
+  insufficient damage`); bosses keep the shared-HP damage proof. `Pending claim ...
+  replica not spawned yet` is logged once per key and a deferred enemy-drop claim no longer
+  counts as a missed pickup claim (`pickup_claims missed` spam stops).
+- **Desync detector**: the checked signature is now stable shared progression only
+  (scene, max health, needle level, max silk) — shared currency (rosaries/shards) is
+  delta-synced and was producing a desync + full enemy reconcile on almost every pickup.
+  Three mismatching rounds within an 8-round window confirm a report; a matching round
+  resets the count; the logged `localState=[...]` is the signature the round actually hashed.
+- **Boneyard (Bone Bottom) first story**: the Churchkeeper intro (`churchkeeper_intro`) and
+  the collapse Weakness Scene (`bonetown_weakness`) are followed room cutscenes now, so a
+  partner in the room shares the collapse instead of only skipping it; `StorySkipHooks`
+  leaves a followed run alone while it is playing. `CutsceneFollower.Find` falls back to
+  the leaf object/FSM name in the active scene when the catalog path differs.
 
 ## 4.1.14 / coopfix32 (18.12.2026, unreleased local build)
 

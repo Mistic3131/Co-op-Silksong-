@@ -7,7 +7,7 @@
 Форк сохраняет кооперативное ядро оригинального мода и добавляет собственные исправления и
 возможности. Собственная работа началась **16.12.2026** с исходников upstream-версии
 **4.0.4-beta** (сетевой протокол **v15**): первая сборка форка — `4.0.4-beta-coopfix`,
-текущая — **4.1.14 (coopfix32, локальная сборка)**; первый публичный релиз — 4.1.13 (coopfix31). Всё, что изменено относительно 4.0.4-beta, описано в
+текущая — **4.1.15 (coopfix33, локальная сборка)**; первый публичный релиз — 4.1.13 (coopfix31). Всё, что изменено относительно 4.0.4-beta, описано в
 [FORK-CHANGELOG.md](FORK-CHANGELOG.md); история upstream до форка — в
 [CHANGELOG.md](CHANGELOG.md).
 
@@ -19,7 +19,7 @@
 | --- | --- |
 | Оригинальный мод | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — автор **Nirok85** и участники, MIT |
 | База форка | исходники upstream **4.0.4-beta**, протокол **v15** |
-| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.14` / `coopfix32` (18.12.2026, не выпущена) |
+| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.15` / `coopfix33` (18.12.2026, не выпущена) |
 | Лицензия | MIT — копирайт оригинала сохранён, добавлены строки о модификациях форка (см. [LICENSE](LICENSE)) |
 | Аддитивные пакеты протокола | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal удалён; протокол остаётся v15) |
 
