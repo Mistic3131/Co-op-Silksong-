@@ -38,6 +38,7 @@ namespace SilksongCoop.Mod.UI
         private readonly ConnectionHistory _history = new ConnectionHistory();
         private readonly NetworkDiagnostics _diagnostics = new NetworkDiagnostics();
         private DiagnosticsOverlay? _diagnosticsOverlay;
+        private WaitingRoomOverlay? _waitingRoomOverlay;
 
         // ── UI state ───────────────────────────────────────────────────────────
         private Tab _activeTab = Tab.Host;
@@ -174,11 +175,18 @@ private NetworkPeerId? _watermarkPeerId;
             _showOnboarding = !(SilksongCoopPlugin.Instance?.OnboardingCompletedConfig?.Value ?? true);
 
             BindSessionLifecycle(SilksongCoopPlugin.Instance?.SessionLifecycle);
+
+            // Waiting Room / synchronised start: installed here so the feature is live as
+            // soon as the menu exists; the plugin startup may call EnsureInstalled again.
+            _waitingRoomOverlay = new WaitingRoomOverlay();
+            Coordinators.SessionFlowCoordinator.EnsureInstalled(sessionState);
         }
 
         private void OnDestroy()
         {
             BindSessionLifecycle(null);
+            Coordinators.SessionFlowCoordinator.Uninstall();
+            _waitingRoomOverlay = null;
         }
 
         private string GetMenuKeyLabel() => _keybinds?.GetKeyLabel(KeybindManager.ToggleMenu, "F10") ?? "F10";
@@ -363,6 +371,11 @@ private NetworkPeerId? _watermarkPeerId;
 
         private void Update()
         {
+            // Waiting Room / synchronised start tick. Frame-idempotent: the plugin Update
+            // may call Tick as well without running it twice in one frame.
+            try { Coordinators.SessionFlowCoordinator.Instance?.Tick(); }
+            catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[SessionFlow] Menu tick error: {ex.Message}"); }
+
             // Toggle menu using configurable keybind
             if (_keybinds != null && _keybinds.IsKeyDown(KeybindManager.ToggleMenu))
             {
@@ -381,14 +394,6 @@ private NetworkPeerId? _watermarkPeerId;
                         ? Loc.T("Network diagnostics: ON ({0} - co-op menu)", GetMenuKeyLabel())
                         : Loc.T("Network diagnostics: OFF"));
                 }
-            }
-
-            // Call the partner (default F8): a short signal toast on the partner's screen.
-            // Only while connected and with the menu closed.
-            if (_keybinds != null && !IsVisible && _keybinds.IsKeyDown(KeybindManager.CallPartner))
-            {
-                SilksongCoopPlugin.Instance?.TrySendCoopSignal(
-                    SilksongCoop.Core.Protocol.Packets.CoopSignalType.Call);
             }
 
             // Keep Steam lobby id in sync with the transport (lobby created asynchronously)
@@ -454,6 +459,9 @@ private NetworkPeerId? _watermarkPeerId;
 
             GUI.skin = _skin;
             EnsureHudStyles();
+
+            // ── Waiting Room overlay (interactive: drawn on every OnGUI event) ──
+            _waitingRoomOverlay?.Draw();
 
             // Fixed-rect HUD elements, overlays and toasts only need to draw on Repaint.
             // The main window below still runs on Layout so GUILayout can measure it.

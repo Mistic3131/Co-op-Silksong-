@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using SilksongCoop.Core.Coop;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
@@ -28,10 +29,36 @@ namespace SilksongCoop.Mod.State
             public float At;
         }
 
+        private const float WaveArenaLookIntervalSeconds = 0.2f;
+
         private readonly Dictionary<ulong, BattleSceneLastSent> _battleSceneLastSent =
             new Dictionary<ulong, BattleSceneLastSent>();
         private float _nextBattleSceneSyncAt;
         private float _nextBattleSceneSyncWarnAt = -1000f;
+
+        // Wave-arena following (guest side): host's wave per arena path, this game's kicked wave per
+        // instance, and the host's win/completion flags for the arena.
+        private readonly Dictionary<string, int> _hostArenaWave = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly Dictionary<int, WaveArenaProgress> _waveArenaProgress = new Dictionary<int, WaveArenaProgress>();
+        private readonly Dictionary<int, WaveArenaHostFlags> _hostArenaFlags = new Dictionary<int, WaveArenaHostFlags>();
+        private float _nextWaveArenaLookAt;
+        private string _waveArenaRoom = string.Empty;
+
+        private sealed class WaveArenaProgress
+        {
+            public int Kicked = -1;
+            public int PendingWave = -1;
+            public float PendingUntil;
+        }
+
+        private struct WaveArenaHostFlags
+        {
+            public bool Won;
+            public bool Completed;
+            public float At;
+        }
+
+        private static MethodInfo? _battleSceneStartWaveMethod;
 
         private static FieldInfo? _battleSceneStartedField;
         private static FieldInfo? _battleSceneCompletedField;
@@ -83,8 +110,13 @@ namespace SilksongCoop.Mod.State
         {
             try
             {
+                BossCoopService.Tick();
                 BossArenaDoorSync.Tick();
-                if (_plugin?.SessionState?.IsHost != true) return;
+                if (_plugin?.SessionState?.IsHost != true)
+                {
+                    FollowHostWaveArena();
+                    return;
+                }
 
                 float now = Time.unscaledTime;
                 if (now < _nextBattleSceneSyncAt) return;
@@ -222,28 +254,55 @@ namespace SilksongCoop.Mod.State
                 bool hostStarted = (packet.Flags & BattleSceneSyncPacket.FlagStarted) != 0;
                 bool hostCompleted = (packet.Flags & BattleSceneSyncPacket.FlagCompleted) != 0;
 
-                if (hostCompleted && !localCompleted)
+                string? arenaPath = null;
+                try { arenaPath = PathOfTransform(target.transform); } catch { arenaPath = null; }
+                int currentId = target.GetInstanceID();
+
+                if (hostCompleted)
                 {
-                    target.DoEndBattle();
-                    SyncDiagnostics.BattleSnapshotsApplied++;
-                    SyncDiagnostics.Note("[BattleScene] host completed battle -> DoEndBattle()");
-                    return;
+                    var flags = new WaveArenaHostFlags { Completed = true, Won = true, At = Time.unscaledTime };
+                    _hostArenaFlags[currentId] = flags;
+                    if (!localCompleted)
+                    {
+                        target.DoEndBattle();
+                        SyncDiagnostics.BattleSnapshotsApplied++;
+                        SyncDiagnostics.Note("[BattleScene] host completed battle -> DoEndBattle()");
+                        return;
+                    }
                 }
 
                 if (hostStarted && !localCompleted)
                 {
-                    // Only the public counters are mirrored; the private started flag and the
-                    // wave coroutines are left alone so the local DecrementEnemy/WaveEnd flow
-                    // does not restart waves.
+                    bool localStarted = ReadPrivateBool(target, _battleSceneStartedField);
+                    if (!localStarted)
+                    {
+                        // Wave arenas start together: the guest starts its own arena when the host's
+                        // started, as soon as its hero can trigger it (bounded by the 5 s hold that
+                        // BossCoopService applies to the walk-in).
+                        bool canStart = LocalHeroCanStartArena(target);
+                        if (canStart)
+                        {
+                            target.StartBattle();
+                            SyncDiagnostics.Note("[BattleScene] host started battle -> local StartBattle()");
+                        }
+                    }
+
+                    if (arenaPath != null && packet.CurrentWave >= 0)
+                    {
+                        if (!_hostArenaWave.TryGetValue(arenaPath, out int known) || packet.CurrentWave > known)
+                            _hostArenaWave[arenaPath] = packet.CurrentWave;
+                    }
+
                     int newWave = Math.Max(0, packet.CurrentWave);
                     int newEnemies = Math.Max(0, packet.CurrentEnemies);
                     int newToNext = Math.Max(0, packet.EnemiesToNext);
-                    bool changed = target.currentWave != newWave ||
-                                   target.currentEnemies != newEnemies ||
-                                   target.enemiesToNext != newToNext;
+                    // The wave index/enemy counters are mirrored for the HUD; the actual wave bodies
+                    // are started by FollowHostWaveArena so each wave comes out for everyone.
+                    bool changed = target.currentEnemies != newEnemies ||
+                                   target.enemiesToNext != newToNext ||
+                                   target.currentWave != newWave;
                     if (!changed) return;
 
-                    target.currentWave = newWave;
                     target.currentEnemies = newEnemies;
                     target.enemiesToNext = newToNext;
                     SyncDiagnostics.BattleSnapshotsApplied++;
@@ -260,7 +319,159 @@ namespace SilksongCoop.Mod.State
         private void ClearBattleSceneSyncState()
         {
             _battleSceneLastSent.Clear();
+            _hostArenaWave.Clear();
+            _waveArenaProgress.Clear();
+            _hostArenaFlags.Clear();
+            _waveArenaRoom = string.Empty;
             _nextBattleSceneSyncAt = 0f;
+            _nextWaveArenaLookAt = 0f;
+        }
+
+        /// <summary>
+        /// Guest-side wave-arena follower: starts the local arena once the host's started (when the local
+        /// hero can trigger it) and spawns each next wave the host's arena reached. Every wave comes out for
+        /// everyone; the local arena's own wave count no longer advances waves while following.
+        /// </summary>
+        private void FollowHostWaveArena()
+        {
+            try
+            {
+                float now = Time.unscaledTime;
+                if (now < _nextWaveArenaLookAt) return;
+                _nextWaveArenaLookAt = now + WaveArenaLookIntervalSeconds;
+
+                string room = SceneManager.GetActiveScene().name ?? string.Empty;
+                if (!string.Equals(room, _waveArenaRoom, StringComparison.Ordinal))
+                {
+                    _waveArenaRoom = room;
+                    _hostArenaWave.Clear();
+                    _waveArenaProgress.Clear();
+                    _hostArenaFlags.Clear();
+                    return;
+                }
+                if (_hostArenaWave.Count == 0) return;
+
+                BattleScene[]? scenes;
+                try { scenes = UnityEngine.Object.FindObjectsByType<BattleScene>(FindObjectsSortMode.None); }
+                catch { return; }
+                if (scenes == null || scenes.Length == 0) return;
+
+                EnsureBattleSceneFields();
+                if (_battleSceneStartWaveMethod == null)
+                {
+                    try { _battleSceneStartWaveMethod = AccessTools.Method(typeof(BattleScene), "StartWave"); }
+                    catch { _battleSceneStartWaveMethod = null; }
+                }
+
+                for (int i = 0; i < scenes.Length; i++)
+                {
+                    var battle = scenes[i];
+                    if (battle == null || battle.waves == null) continue;
+                    string path = PathOfTransform(battle.transform);
+                    if (!_hostArenaWave.TryGetValue(path, out int hostWave)) continue;
+                    if (hostWave >= battle.waves.Count)
+                    {
+                        _hostArenaWave.Remove(path);
+                        continue;
+                    }
+
+                    bool started = ReadPrivateBool(battle, _battleSceneStartedField);
+                    bool completed = ReadPrivateBool(battle, _battleSceneCompletedField);
+                    if (completed) continue;
+
+                    int id = battle.GetInstanceID();
+                    if (!_waveArenaProgress.TryGetValue(id, out var progress))
+                    {
+                        progress = new WaveArenaProgress();
+                        _waveArenaProgress[id] = progress;
+                    }
+                    if (progress.PendingWave >= 0 &&
+                        (battle.currentWave >= progress.PendingWave || now >= progress.PendingUntil))
+                    {
+                        progress.PendingWave = -1;
+                    }
+                    bool pending = progress.PendingWave >= 0;
+                    int kicked = Math.Max(progress.Kicked, started ? battle.currentWave : -1);
+                    bool canStart = LocalHeroCanStartArena(battle);
+                    var step = ArenaSyncRule.WaveStep(started, completed, kicked, hostWave, canStart, pending, battle.waves.Count);
+                    if (step == ArenaSyncStep.Start)
+                    {
+                        battle.StartBattle();
+                        progress.Kicked = 0;
+                        SyncDiagnostics.Note($"[WaveArena] followed host start path='{path}'");
+                    }
+                    else if (step == ArenaSyncStep.Wave)
+                    {
+                        int next = kicked + 1;
+                        if (next < 0 || next >= battle.waves.Count || _battleSceneStartWaveMethod == null) continue;
+                        try
+                        {
+                            var routine = _battleSceneStartWaveMethod.Invoke(battle, new object[] { next }) as System.Collections.IEnumerator;
+                            if (routine == null) continue;
+                            progress.Kicked = next;
+                            progress.PendingWave = next;
+                            float delay = 0f;
+                            try { delay = battle.waves[next].startDelay; } catch { delay = 0f; }
+                            progress.PendingUntil = now + Math.Max(0.5f, delay + 0.5f);
+                            battle.StartCoroutine(routine);
+                            SyncDiagnostics.Note($"[WaveArena] followed host wave {next} path='{path}'");
+                        }
+                        catch (Exception ex)
+                        {
+                            WarnBattleSceneSyncThrottled($"[BattleSceneSync] wave follow failed: {ex.Message}");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                WarnBattleSceneSyncThrottled($"[BattleSceneSync] FollowHostWaveArena failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Prefix hook for <c>BattleScene.WaveEnd</c>: while this guest follows the host's waves, the local
+        /// arena's own enemy count must not advance its waves (the host's wave announcements do).
+        /// </summary>
+        internal bool ShouldSuppressLocalWaveEnd(BattleScene? battle)
+        {
+            try
+            {
+                if (battle == null) return false;
+                var session = _plugin?.SessionState;
+                if (session?.IsConnected != true || session.IsHost == true) return false;
+                string path = PathOfTransform(battle.transform);
+                return _hostArenaWave.TryGetValue(path, out int wave) && battle.waves != null && wave < battle.waves.Count;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static bool LocalHeroCanStartArena(BattleScene battle)
+        {
+            var hero = HeroController.SilentInstance;
+            if (hero == null || !hero.isHeroInPosition) return false;
+
+            var box = battle.GetComponent<BoxCollider2D>();
+            var polygon = battle.GetComponent<PolygonCollider2D>();
+            bool hasBox = box != null && box.enabled && box.isTrigger;
+            bool hasPoly = polygon != null && polygon.enabled && polygon.isTrigger;
+            if (!hasBox && !hasPoly) return true;
+
+            foreach (var collider in hero.GetComponents<Collider2D>())
+            {
+                if (collider == null || !collider.enabled) continue;
+                if (hasBox && box!.Distance(collider).isOverlapped) return true;
+                if (hasPoly && polygon!.Distance(collider).isOverlapped) return true;
+            }
+            return false;
+        }
+
+        private static string PathOfTransform(Transform t)
+        {
+            return t.parent == null ? t.name : PathOfTransform(t.parent) + "/" + t.name;
         }
 
         #endregion

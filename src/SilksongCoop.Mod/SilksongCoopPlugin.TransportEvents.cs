@@ -103,7 +103,9 @@ namespace SilksongCoop.Mod
                         CloneSpawner.ResetAllClones();
                         RefreshLocalVisuals(GetLocalPlayerSlot());
                         DeathCoordinator?.SynchronizeEpochForNewSession();
+                        RebindCoordinator?.OnSessionStarted(transport.IsHost);
                     }
+                    Coordinators.SessionFlowCoordinator.Instance?.OnPeerConnected(peer);
                     CloneSpawner.SpawnRemotePlayer(peer, GetPlayerSlotForPeer(peer));
                     EnemySync?.ScheduleCosmeticCatchUp(1.0f);
                     DeathCoordinator?.RegisterRemotePeer(peer);
@@ -142,12 +144,15 @@ namespace SilksongCoop.Mod
                     // lobby is over even when additional peers are still registered.
                     bool endSession = wasLastPeer || (!wasHost && wasPrimary);
 
+                    if (wasHost) HostAutoSave.OnPeerLeft(peer);
+
                     _vitalsSyncManager?.OnCurrencyPeerDisconnected(peer);
                     _deathSyncManager?.RemovePeer(peer);
                     _inventorySyncManager?.RemovePeer(peer);
                     _remoteScenes.Remove(peer);
                     HandshakeCoordinator?.ResetPeerState(peer);
                     SessionState.RemoveRemotePeer(peer);
+                    Coordinators.SessionFlowCoordinator.Instance?.OnPeerDisconnected(peer);
                     CloneSpawner?.DespawnRemotePlayer(peer);
                     VitalsSync?.RemoveRemotePeer(peer);
                     DeathCoordinator?.RemoveRemotePeer(peer);
@@ -203,6 +208,7 @@ namespace SilksongCoop.Mod
                     CloneSpawner?.ResetAllClones();
                     RefreshLocalVisuals(0);
                     DeathCoordinator?.ClearRemotePeers();
+                    RebindCoordinator?.OnSessionEnded();
 
                     // Multi-peer safe: If other peers remain connected in a 3+ session, only reset this peer's state.
                     if (SessionState.RemotePeerIds.Count > 1)

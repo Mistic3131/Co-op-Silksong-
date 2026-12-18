@@ -38,19 +38,27 @@ namespace SilksongCoop.Mod.Hooks
             _installed = true;
             try { BossDoorHooks.Install(); }
             catch { }
+            try { BossScalingHooks.Install(); }
+            catch { }
+            try { BossCoopService.Install(); }
+            catch { }
             try
             {
                 _harmony = new Harmony("silksongcoop.bossfsm");
                 var target = AccessTools.Method(typeof(Fsm), nameof(Fsm.ProcessEvent),
                     new[] { typeof(FsmEvent), typeof(FsmEventData) });
+                var prefixMethod = typeof(BossFsmHooks).GetMethod(nameof(PrefixProcessEvent),
+                    BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
                 var postfixMethod = typeof(BossFsmHooks).GetMethod(nameof(PostfixProcessEvent),
                     BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
-                if (target == null || postfixMethod == null)
+                if (target == null || prefixMethod == null || postfixMethod == null)
                 {
                     SilksongCoopPlugin.LogWarn("[EnemySync] Boss FSM hook target not found; boss event relay disabled");
                     return;
                 }
-                _harmony.Patch(target, postfix: new HarmonyMethod(postfixMethod));
+                _harmony.Patch(target,
+                    prefix: new HarmonyMethod(prefixMethod),
+                    postfix: new HarmonyMethod(postfixMethod));
                 SilksongCoopPlugin.LogInfo("[EnemySync] Boss FSM event hook installed");
             }
             catch (Exception ex)
@@ -72,9 +80,31 @@ namespace SilksongCoop.Mod.Hooks
             }
             try { BossDoorHooks.Uninstall(); }
             catch { }
+            try { BossScalingHooks.Uninstall(); }
+            catch { }
+            try { BossCoopService.Uninstall(); }
+            catch { }
             _harmony = null;
             _installed = false;
             _failureLogged = false;
+        }
+
+        /// <summary>
+        /// Prefix that lets <see cref="BossCoopService"/> hold a catalogued boss's start event until every
+        /// connected player is inside the arena (the event is replayed on the host's synchronized Go or on
+        /// timeout). Returns false to skip the original <c>Fsm.ProcessEvent</c> for this event only.
+        /// </summary>
+        [HarmonyPrefix]
+        public static bool PrefixProcessEvent(Fsm __instance, FsmEvent fsmEvent)
+        {
+            try
+            {
+                return !BossCoopService.ShouldHoldFsmEvent(__instance, fsmEvent);
+            }
+            catch
+            {
+                return true;
+            }
         }
 
         [HarmonyTargetMethod]

@@ -88,8 +88,15 @@ namespace SilksongCoop.Core.Protocol
             PacketType.QuestProgress => true,
             PacketType.MapProgress => true,
             PacketType.BossProgress => true,
-            PacketType.CoopSignal => true,
             PacketType.WorldUnlockSync => true,
+            PacketType.ChatMessage => true,
+            PacketType.BossCoop => true,
+            PacketType.RebindCocoon => true,
+            PacketType.SessionFlow => true,
+            PacketType.PlayerLook => true,
+            PacketType.WalletCocoon => true,
+            PacketType.CutsceneRide => true,
+            PacketType.HostRules => true,
             _ => false
         };
 

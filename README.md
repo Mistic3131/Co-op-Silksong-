@@ -1,4 +1,4 @@
-﻿# Silksong Co-op — coopfix fork
+# Silksong Co-op — coopfix fork
 
 **Fork of the community co-op mod for Hollow Knight: Silksong** originally created by
 **[Nirok85](https://github.com/Nirok85)** and contributors
@@ -6,7 +6,7 @@
 
 This fork keeps the upstream co-op core and adds its own fixes and features. Own work started
 on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol **v15**): the
-first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.13 (coopfix31)**.
+first fork build was `4.0.4-beta-coopfix`, the current build is **4.1.14 (coopfix32, local build)**; the first public release is 4.1.13 (coopfix31).
 Everything changed since 4.0.4-beta is listed in [FORK-CHANGELOG.md](FORK-CHANGELOG.md);
 upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -18,9 +18,9 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.13` / `coopfix31` (2026-12-18) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.14` / `coopfix32` (2026-12-18, unreleased) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
-| Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x5F` CoopSignal, `0x60` WorldUnlockSync (protocol stays v15) |
+| Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal removed; protocol stays v15) |
 
 ## What this fork adds over upstream 4.0.4-beta
 
@@ -44,8 +44,10 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 - **3 players**: player slots and P3 colour, `SteamMaxPlayers = 3` default, 3-player revive,
   spectator and HUD handling.
 - **UI / QoL**: violet F10 menu with separate SYNC tab, toasts bottom-right with fixed
-  rounded corners, partner state in the watermark, "Ally dash trail" wording, **F8 call partner**
-  (0x5F), **save backup button** in the menu, **auto-saved diagnostics bundle** on session end.
+  rounded corners, partner state in the watermark, "Ally dash trail" wording,
+  **save backup button** in the menu, **auto-saved diagnostics bundle** on session end.
+- **In-game chat (key T)** with host commands `/set bosshp|bosshpfixed|bosswait|rebind*`.
+- **Co-op features 4.1.14**: bosses wait for everyone in the arena and scale to 150/200/250% HP (15 Act 1 bosses), wave arenas together; going down in a fight watches and returns with full health; **Rebind cocoon** rescue (partner Bind heals the downed player, distance ring, Jump to let go); shared wallet cocoon; shops/quest rewards once for all; **Waiting Room** with synced start; host auto-save; dress colour and name tags; Act 1 shared cutscenes and personal rides.
 
 The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
@@ -79,7 +81,6 @@ Install the same release on both clients.
 - **F10** — open/close the co-op menu
 - **F9** — toggle spectator camera follow
 - **F11** — toggle the network diagnostics overlay
-- **F8** — call your partner (toast on their screen); keybind `Keybinds.CallPartner`
 
 Keybinds and gameplay options live in `BepInEx/config/com.silksong.coop.cfg`.
 

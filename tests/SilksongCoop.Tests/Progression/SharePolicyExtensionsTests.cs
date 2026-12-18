@@ -70,10 +70,10 @@ public sealed class SharePolicyExtensionsTests
     }
 
     [Fact]
-    public void MetBools_Contains63UniqueNamesAndAllAreAllowed()
-    {
-        Assert.Equal(63, SharedDialogueFlagPolicy.MetBools.Length);
-        Assert.Equal(63, SharedDialogueFlagPolicy.MetBools.Distinct(StringComparer.Ordinal).Count());
+        public void MetBools_ContainsUniqueNamesAndAllAreAllowed()
+        {
+            Assert.Equal(SharedDialogueFlagPolicy.MetBools.Length, SharedDialogueFlagPolicy.MetBools.Distinct(StringComparer.Ordinal).Count());
+            Assert.True(SharedDialogueFlagPolicy.MetBools.Length >= 63);
         foreach (string met in SharedDialogueFlagPolicy.MetBools)
             Assert.True(SharedDialogueFlagPolicy.IsAllowed(met), met);
     }

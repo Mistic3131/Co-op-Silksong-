@@ -10,7 +10,7 @@ Configuration uses `[SaveSharing]`. This new section defaults every category to 
 
 ## Additive packets (wire revision stays v15)
 
-Mod 4.1.10–4.1.13 adds four packets without bumping the wire revision. They are additive: an older v15 peer rejects an unknown packet type at the framing layer and keeps the session; a newer peer simply never receives them from an older partner.
+Mod 4.1.10–4.1.14 adds twelve packets without bumping the wire revision. They are additive: an older v15 peer rejects an unknown packet type at the framing layer and keeps the session; a newer peer simply never receives them from an older partner.
 
 | Type | Packet | Direction | Sharing gate | Content |
 |------|--------|-----------|--------------|---------|
@@ -18,6 +18,14 @@ Mod 4.1.10–4.1.13 adds four packets without bumping the wire revision. They ar
 | `0x5D` | `MapProgress` | both | `SaveSharing.Inventory` | `mapAllRooms` flag and `scenesMapped` room names: up to 64 unique scene names per packet (≤ 64 chars and ≤ 64 UTF-8 bytes). Applied as a set union. |
 | `0x5E` | `BossProgress` | both | `SaveSharing.Inventory` | `silkRegenMax` ("silk hearts", merged as max) and up to 48 defeated-boss `PlayerData` bool names per packet, restricted to the `SharedBossDefeatPolicy` allowlist (name ≤ 64 chars and ≤ 96 UTF-8 bytes). Flags are only ever set to `true`. |
 | `0x60` | `WorldUnlockSync` | both | `SaveSharing.Inventory` | Kind byte + 64-bit flag mask (`WorldUnlockPolicy` allow-list: fast-travel station/tube flags, map pins/markers, shopkeeper discovery flags) or up to 48 scene names per packet (≤ 64 chars and ≤ 64 UTF-8 bytes; ≤ 1500 encoded bytes) for encountered benches, cocoons, or Bay sub-travel discovered locations with per-entry HasAppeared/IsSeen bits. Applied monotonically (flags are only ever set to `true`, sets only grow). |
+| `0x61` | `ChatMessage` | both | none | Chat line: kind 0/1 (player/system), sender ≤40 bytes, text ≤240 bytes UTF‑8. System lines are accepted only from the host. |
+| `0x62` | `BossCoop` | both | none | Boss fight coordination: arena presence, wait-for-all state, synced `Go`, HP scaling state (`100 + 50` per extra player, or fixed), wave-arena start/wave/end. |
+| `0x63` | `RebindCocoon` | both | none | Rebind rescue: down begin/progress/heal/rescue/release/end of a bound player's cocoon's state. |
+| `0x64` | `SessionFlow` | both | none | Waiting room: roster (≤8), ready, revision, `Start` with host clock `StartAtMs` (≤500 ms lead), `Entered` ack. |
+| `0x65` | `PlayerLook` | both | none | Player look: display name (≤24 chars and ≤32 bytes UTF‑8) and chosen dress colour (RGB, alpha 0 or 255). |
+| `0x66` | `WalletCocoon` | both | none | Shared death wallet: cocoon spawn (currency, owner, id, scene, marker, position, amount) and break. |
+| `0x67` | `CutsceneRide` | both | none | Shared Act 1 cutscene state following (`State`, scene/object/FSM state) and shared `Skip`. |
+| `0x68` | `HostRules` | host→all | none | Host rules broadcast: 6 rule fields of `CoopRules` plus revision byte; guests ack by echoing the revision. |
 
 All are sent on the Currency or World channel as `ReliableOrdered`, are size-bounded to one UDP datagram (1500 encoded bytes), and are validated on receive (`PacketValidator.ValidateQuestProgress`, `ValidateMapProgress`, `ValidateBossProgress`, `ValidateWorldUnlock`). A disabled sharing category neither sends nor applies the packets.
 

@@ -5,8 +5,9 @@ This repository is a fork of [Nirok85/silksong-coop-mod](https://github.com/Niro
 
 Own work began on **2026-12-16** from the upstream **4.0.4-beta** source tree (wire protocol
 v15, `docs/protocol-v15.md`). The first fork build is `4.0.4-beta-coopfix`; the series
-continues through `coopfix31`, which is released as **4.1.13**. Upstream history up to
-4.0.4-beta is in [CHANGELOG.md](CHANGELOG.md) and was not rewritten.
+continues through `coopfix32` (in progress, local only), after `coopfix31` which is the first
+public release **4.1.13**. Upstream history up to 4.0.4-beta is in
+[CHANGELOG.md](CHANGELOG.md) and was not rewritten.
 
 > Status of 4.1.13: builds cleanly (0 warnings / 0 errors) and passes the local test and
 > check suite (xUnit 2140/2140, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 49).
@@ -17,6 +18,7 @@ continues through `coopfix31`, which is released as **4.1.13**. Upstream history
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.14 (unreleased) | coopfix32 | 18.12 | in-game chat + host `/set` rules, boss co-op (wait for everyone in arena, HP scaling 150/200/250%, 15 Act 1 bosses, wave arenas), down-and-back in boss fights, Rebind cocoon rescue, shared wallet cocoon, shops/quest rewards once for all, Waiting Room + synced start, host auto-save, personal bench/loadout, dress colour + name tags, Act 1 shared cutscenes, personal rides; F8 partner ping removed; shared story flags; power resilience (null guards around optional systems) |
 | 4.1.13 | coopfix31 | 18.12 | map partner marker fix, fast travel + benches/pins/Bay locations sync (0x60), Bone Bottom churchkeeper intro skip, Moss Mother gate fix, drop "x2 loot" fix, no disconnect when loading a save from the menu |
 | 4.1.12 | coopfix30 | 18.12 | code-review fixes, F8 partner call, save-backup button, auto diagnostics bundle on session end |
 | 4.1.11 | coopfix29 | 18.12 | "Ally dash trail" wording, boss defeat interior sync (0x5E), toasts moved bottom-right, 9-slice corners fixed |
@@ -34,6 +36,54 @@ continues through `coopfix31`, which is released as **4.1.13**. Upstream history
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.14 / coopfix32 (18.12.2026, unreleased local build)
+
+Local candidate: release build 0 warnings / 0 errors, xUnit 2402/2402, BindingCheck 61/7,
+exe checks 54 / 8/8 / 33/33 / 49. Live two-player session not run yet; not pushed to GitHub.
+
+- **F8 partner ping removed**: `CoopSignal` (0x5F), the `CallPartner` keybind and its toast are
+  gone; packet id 0x5F is retired and never reused.
+- **In-game chat** (key `T`, keybind `Keybinds.ToggleChat`): IMGUI chat overlay with history and
+  fade; `ChatMessage` (0x61) player/system lines; host commands `/set bosshp N`,
+  `/set bosshpfixed N`, `/set bosswait on|off`, `/set rebind on|off`, `/set rebindtime N`,
+  `/set rebinds N`; `HostRules` (0x68) broadcasts the rules with a revision and ack.
+- **Boss fights** (`BossCatalog`, `BossCoop` 0x62): all 15 Act 1 bosses catalogued
+  (Moss Mother, Bell Beast, Skull King, Lace, Dock Foremen, Fourth Chorus, Savage Beastfly,
+  Ant Trapper, Far Fields guard, Moorwing, Crawfather, Widow, Sister Splinter, Phantom, Last
+  Judge); a fight waits until every player is in the arena and the chat says
+  `Waiting for <name> (k of n in the arena)`; boss HP scales 150/200/250% (`100 + 50` per extra
+  player) or by `/set bosshpfixed`; wave arenas start and end together with up to 5 s wait for
+  a player still in the room; `defeatedGuardBoneEast25` added to the boss-defeat allow-list.
+- **Go down, then come back**: a player who falls during a boss fight watches the fight
+  (spectator) instead of dying; after the win they return beside the partner with full health
+  and their rosaries; if everyone falls the normal wipe path runs.
+- **Rebind rescue** (`RebindCocoon` 0x63): a player who runs out of masks with a friend in the
+  room is bound in a cocoon instead of dying; the friend stands at the cocoon and Binds — that
+  Bind's healing goes to the downed player; the cocoon waits to be freed, the downed player can
+  hold Jump to let go; a ring around the cocoon shows the rescue radius; per-fight limit and
+  optional time limit (`/set rebind*`).
+- **Shared wallet cocoon** (`WalletCocoon` 0x66): on death the wallet goes into a cocoon every
+  player sees and anyone can break; shops stay bought once for everyone (incl.
+  `CaravanTroupeHunter` pins); quest rewards verified as paid once for everyone.
+- **Waiting Room and synchronised start** (`SessionFlow` 0x64): the host waits in a waiting
+  room overlay listing joined players and presses Start; every game starts at the same moment
+  (`StartAtMs`); late joiners and reconnects go straight into the game; a new save starts the
+  shared opening on every client.
+- **Host auto-save**: the host saves every `[Host] AutoSaveMinutes` (default 5) and whenever a
+  friend leaves; a friend's own save slots are never written during a session (Harmony guard on
+  `GameManager.SaveGame(int,…)`, `CreateRestorePoint`, `SaveGameData`).
+- **Player look** (`PlayerLook` 0x65): `[Look] DressColor` (`#RRGGBB`, hue shift) and
+  `[Identity] Name` / `ShowNames`; name tags above partner clones; the owner's dress colour is
+  applied to the partner clone and the local hero; slot colours remain the default.
+- **Act 1 shared cutscenes and personal rides** (`CutsceneRide` 0x67): Act 1 cutscene catalog
+  (greetings, Greymoor fall, crests, skill shrines, memory scenes); players in the room follow
+  the leader's FSM state and return together; shared skip; Bellway, caravan and submersible
+  rides stay personal.
+- **Shared progress**: story/world flag allow-list extended with visited zones, mapper,
+  Belltown, fixer, Nuu and related flags (names verified in `PlayerData`).
+- **Personal loadout guard**: a remote tool unlock no longer rewrites the local equipped
+  crest/extra tool slots (the upgrade-tool `getReplaces` side effect is rolled back).
 
 ## 4.1.13 / coopfix31 (18.12.2026)
 
@@ -204,8 +254,16 @@ keep the session.
 | `0x5C` | `QuestProgress` | coopfix28 |
 | `0x5D` | `MapProgress` | coopfix28 |
 | `0x5E` | `BossProgress` | coopfix29 |
-| `0x5F` | `CoopSignal` | coopfix30 |
+| `0x5F` | `CoopSignal` | coopfix30 (removed in coopfix32 — F8 partner ping cut) |
 | `0x60` | `WorldUnlockSync` | coopfix31 |
+| `0x61` | `ChatMessage` | coopfix32 |
+| `0x62` | `BossCoop` | coopfix32 |
+| `0x63` | `RebindCocoon` | coopfix32 |
+| `0x64` | `SessionFlow` | coopfix32 |
+| `0x65` | `PlayerLook` | coopfix32 |
+| `0x66` | `WalletCocoon` | coopfix32 |
+| `0x67` | `CutsceneRide` | coopfix32 |
+| `0x68` | `HostRules` | coopfix32 |
 
 ## License and credits
 

@@ -58,6 +58,7 @@ namespace SilksongCoop.Core.State
                 _remainingSpectatorTime = 0f;
                 _currentEpoch = 1;
                 _adoptedEpochDuringRespawn = false;
+                _holdSpectatingCountdown = false;
                 _lastPartnerPosition = (0f, 0f);
                 _reviveTargetPeer = null;
                 _reviveTargetPosition = (0f, 0f);
@@ -103,6 +104,7 @@ namespace SilksongCoop.Core.State
                         {
                             var partner = GetOrCreatePartnerLocked(sender);
                             partner.Alive = true;
+                            partner.Downed = false;
                             partner.X = packet.CoordinateX;
                             partner.Y = packet.CoordinateY;
                             _isPartnerAlive = true;
@@ -153,6 +155,7 @@ namespace SilksongCoop.Core.State
                             alreadyWiping = _currentState == DeathState.TeamWipe;
                             _currentState = DeathState.TeamWipe;
                             _reviveTargetPeer = null;
+                            _holdSpectatingCountdown = false;
                             _pendingSoloBenchRespawn = false;
 
                             // A team wipe means the sender saw no living partner left, so
@@ -164,8 +167,11 @@ namespace SilksongCoop.Core.State
                             foreach (var partner in _partners.Values)
                             {
                                 partner.Alive = false;
+                                partner.Downed = false;
                             }
-                            GetOrCreatePartnerLocked(sender).Alive = false;
+                            var senderPartner = GetOrCreatePartnerLocked(sender);
+                            senderPartner.Alive = false;
+                            senderPartner.Downed = false;
                             _isPartnerAlive = false;
                         }
 

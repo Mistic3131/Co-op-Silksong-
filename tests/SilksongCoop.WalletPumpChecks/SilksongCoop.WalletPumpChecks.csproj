@@ -9,6 +9,7 @@
     <ProjectReference Include="../../src/SilksongCoop.Core/SilksongCoop.Core.csproj" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/PeerHandshakeCoordinator.cs" Link="Production/Coordinators/PeerHandshakeCoordinator.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/IncomingPacketRouter.cs" Link="Production/Coordinators/IncomingPacketRouter.cs" />
+    <Compile Include="../../src/SilksongCoop.Mod/Coordinators/ExtendedPacketRouting.cs" Link="Production/Coordinators/ExtendedPacketRouting.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.cs" Link="Production/Coordinators/InventoryApplicationCoordinator.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.Fragments.cs" Link="Production/Coordinators/InventoryApplicationCoordinator.Fragments.cs" />
     <Compile Include="../../src/SilksongCoop.Mod/Coordinators/InventoryApplicationCoordinator.WorldUnlock.cs" Link="Production/Coordinators/InventoryApplicationCoordinator.WorldUnlock.cs" />

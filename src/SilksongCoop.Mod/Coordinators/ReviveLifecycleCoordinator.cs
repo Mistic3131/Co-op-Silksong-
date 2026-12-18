@@ -106,9 +106,13 @@ namespace SilksongCoop.Mod.Coordinators
 
                 // If spectating, tether the camera to a living partner. The
                 // coordinator prefers a living peer's position when several exist.
+                // Rebind: a downed player in their cocoon keeps the camera on the cocoon; a
+                // fight-watch (also Spectating, with the spectator active) follows the partner.
                 if (_deathCoordinator != null &&
                     _deathCoordinator.CurrentState == DeathState.Spectating &&
+                    _spectator.IsActive &&
                     _spectatorCameraFollow &&
+                    RebindCoordinator.Instance?.BlocksSpectatorCameraFollow != true &&
                     remotePeers != null && remotePeers.Count > 0)
                 {
                     // Follow the partner actually selected for the revive (nearest living peer in
@@ -436,6 +440,12 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 _sessionService.SessionState?.SetTeamWipe();
 
+                // Rebind: a hero held in a cocoon or a fight watch must go through the game's
+                // own death (cState.dead, full heal on the bench respawn) — its Die coroutine
+                // starts one PlayerDead through the normal hook, so do not start a second here.
+                if (RebindCoordinator.Instance != null && RebindCoordinator.Instance.TryHandleTeamWipeFromDown())
+                    return;
+
                 var gm = GameManager.instance;
                 if (gm != null)
                 {
@@ -462,6 +472,9 @@ namespace SilksongCoop.Mod.Coordinators
             try
             {
                 Interlocked.Exchange(ref _teamWipeInProgress, 0);
+
+                // Rebind: the old down (cocoon or fight watch) and every remote cocoon are gone.
+                RebindCoordinator.Instance?.OnBenchRespawnCompleted();
 
                 if (_spectator.IsActive)
                 {

@@ -12,7 +12,12 @@ namespace SilksongCoop.Core.State
         Alive,
         Spectating,
         RespawningAtPartner,
-        TeamWipe
+        TeamWipe,
+        /// <summary>
+        /// Downed in a Rebind cocoon: not dead yet, cannot die again, waits for a friend's Bind,
+        /// a Jump-held let-go or the window's end.
+        /// </summary>
+        Downed
     }
 
     /// <summary>
@@ -59,5 +64,20 @@ namespace SilksongCoop.Core.State
         void ForceBenchRespawn();
         void BeginSoloBenchRespawn();
         void ResetAfterBenchRespawn();
+
+        // Rebind cocoon ("save a downed friend"): a lethal death with a friend up in the room becomes a down.
+        bool IsDowned { get; }
+        /// <summary>Enters the downed state locally and announces it. Returns false when it was not allowed.</summary>
+        bool EnterDowned(float x, float y);
+        /// <summary>The local down ended in a rescue (Bind at the cocoon) or a rise after a won fight.</summary>
+        void LeaveDowned();
+        /// <summary>The local down ended as a death (window ran out, Jump let go, everyone down): the normal death goes on.</summary>
+        void EndDownedAsDeath();
+        /// <summary>A remote peer went down in a cocoon (host ordering: already accepted in the room).</summary>
+        void OnRemotePartnerDowned(NetworkPeerId peer, float x, float y, float windowSeconds);
+        /// <summary>A remote peer is downed here (any room) and cannot rescue anyone.</summary>
+        bool IsRemotePeerDowned(NetworkPeerId peer);
+        /// <summary>Handles a host-ordered outcome: Freed (up again) or Ended (death after all).</summary>
+        void HandleRebindOutcome(NetworkPeerId peer, bool freed, byte heal);
     }
 }

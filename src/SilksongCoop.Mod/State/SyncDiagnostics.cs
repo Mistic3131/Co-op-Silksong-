@@ -84,11 +84,6 @@ namespace SilksongCoop.Mod.State
         /// <summary>Quest progress entries applied from a partner.</summary>
         public static int QuestProgressApplied;
 
-        /// <summary>Partner signals (0x5F) sent.</summary>
-        public static int CoopSignalsSent;
-        /// <summary>Partner signals (0x5F) received and validated.</summary>
-        public static int CoopSignalsReceived;
-
         public static void Note(string message)
         {
             if (string.IsNullOrEmpty(message)) return;
@@ -141,8 +136,6 @@ namespace SilksongCoop.Mod.State
                 MapProgressApplied = 0;
                 QuestProgressSent = 0;
                 QuestProgressApplied = 0;
-                CoopSignalsSent = 0;
-                CoopSignalsReceived = 0;
                 _recent.Clear();
             }
         }
@@ -177,7 +170,6 @@ namespace SilksongCoop.Mod.State
                 text.AppendLine("boss_progress: sent=" + BossProgressSent + " applied=" + BossProgressApplied);
                 text.AppendLine("map_progress: sent=" + MapProgressSent + " applied=" + MapProgressApplied);
                 text.AppendLine("quest_progress: sent=" + QuestProgressSent + " applied=" + QuestProgressApplied);
-                text.AppendLine("coop_signals: sent=" + CoopSignalsSent + " received=" + CoopSignalsReceived);
                 recent = _recent.ToArray();
             }
             text.AppendLine("recent_events:");

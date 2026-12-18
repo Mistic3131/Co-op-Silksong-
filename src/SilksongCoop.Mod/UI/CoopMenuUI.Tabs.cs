@@ -447,6 +447,8 @@ namespace SilksongCoop.Mod.UI
                 }
 
                 GUILayout.Space(8);
+                DrawSessionFlowSection();
+                GUILayout.Space(8);
                 DrawDisconnectButton();
             }
             else
@@ -711,6 +713,8 @@ namespace SilksongCoop.Mod.UI
             }
             GUILayout.EndVertical();
 
+            DrawSessionFlowSection();
+
             GUILayout.Space(4);
             SilksongSkin.DrawDivider(1f, 2f, 4f);
 
@@ -831,6 +835,68 @@ namespace SilksongCoop.Mod.UI
             {
                 GUILayout.Label(Loc.T("Only the host can start a resync."), _styleSubtitle ?? Skin.label);
             }
+        }
+
+        // ─── WAITING ROOM (SessionFlow 0x64) ──────────────────────────────────
+        /// <summary>
+        /// Waiting room block shown in the Host and Status tabs: the connected players,
+        /// ready marks, the new-save note and the host's Start button. Mirrors the
+        /// in-game waiting room overlay so the host can start from the F10 menu as well.
+        /// </summary>
+        private void DrawSessionFlowSection()
+        {
+            var flow = Coordinators.SessionFlowCoordinator.Instance;
+            if (flow == null || !flow.IsSessionActive) return;
+
+            GUILayout.Space(4);
+            GUILayout.Label(Loc.T("WAITING ROOM"), _styleTitle ?? Skin.label);
+            GUILayout.Space(2);
+            GUILayout.BeginVertical(Skin.box);
+
+            var roster = flow.Roster;
+            if (roster != null && roster.Count > 0)
+            {
+                for (int i = 0; i < roster.Count; i++)
+                {
+                    var item = roster[i];
+                    string name = string.IsNullOrEmpty(item.Name) ? Loc.T("Player") : item.Name;
+                    string tags = string.Empty;
+                    if (item.IsHost) tags += "  " + Loc.T("(host)");
+                    if (item.IsLocal) tags += "  " + Loc.T("(you)");
+                    string ready = item.IsHost ? string.Empty : (item.IsReady ? "  ✓" : "  …");
+                    GUILayout.Label(name + tags + ready);
+                }
+            }
+            else
+            {
+                GUILayout.Label(Loc.T("Waiting for players..."), _styleSubtitle ?? Skin.label);
+            }
+
+            if (flow.NewGame)
+            {
+                GUILayout.Label(Loc.T("New save: you all watch the opening together"), _styleWarn ?? Skin.label);
+            }
+
+            GUILayout.Space(4);
+            if (flow.CanStart)
+            {
+                if (GUILayout.Button(Loc.T("Start"), _stylePrimary ?? Skin.button, GUILayout.Height(34)))
+                {
+                    flow.RequestStart();
+                }
+                GUILayout.Label(Loc.T("Everyone's game starts at the same moment."), _styleSubtitle ?? Skin.label);
+            }
+            else if (flow.IsHost)
+            {
+                GUILayout.Label(flow.HasStarted ? Loc.T("Session started.") : Loc.T("Starting..."),
+                    _styleSubtitle ?? Skin.label);
+            }
+            else
+            {
+                GUILayout.Label(flow.HasStarted ? Loc.T("Session started.") : Loc.T("Waiting for the host to start..."),
+                    _styleSubtitle ?? Skin.label);
+            }
+            GUILayout.EndVertical();
         }
 
         // ─── SETTINGS TAB ─────────────────────────────────────────────────────

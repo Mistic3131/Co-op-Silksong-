@@ -809,17 +809,6 @@ namespace SilksongCoop.Core.Protocol
         }
 
         /// <summary>
-        /// Validates a partner signal: the signal byte must be one of the defined
-        /// <see cref="CoopSignalType"/> values. The packet carries no user data.
-        /// </summary>
-        public static bool ValidateCoopSignal(CoopSignalPacket packet)
-        {
-            return packet.Signal == (byte)CoopSignalType.Call ||
-                   packet.Signal == (byte)CoopSignalType.Danger ||
-                   packet.Signal == (byte)CoopSignalType.Thanks;
-        }
-
-        /// <summary>
         /// Validates a CatchUpComplete marker: the token must identify a real save
         /// instance, otherwise the marker carries no verifiable session binding.
         /// </summary>

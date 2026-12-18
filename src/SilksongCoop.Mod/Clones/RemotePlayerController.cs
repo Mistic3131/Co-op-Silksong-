@@ -137,6 +137,24 @@ namespace SilksongCoop.Mod.Clones
         }
 
         /// <summary>
+        /// Applies the owner's chosen dress hue (player look 0x65) to this clone's palette, or
+        /// clears it (null) so the slot colour applies again.
+        /// </summary>
+        /// <param name="hueShift">Hue shift in turns (0..1), or null for the slot colour.</param>
+        /// <param name="slotHueShift">The slot's configured hue shift used when <paramref name="hueShift"/> is null.</param>
+        public void SetCustomHueShift(float? hueShift, float slotHueShift)
+        {
+            try
+            {
+                _paletteSwap?.SetCustomHueShift(hueShift, slotHueShift);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[RemotePlayerController] SetCustomHueShift error for peer {_peerId.Value}: {ex.Message}");
+            }
+        }
+
+        /// <summary>
         /// Compatibility overload: maps the legacy boolean (isPlayer2) onto player slots
         /// (false -> slot 0, true -> slot 1) and forwards to <see cref="Initialize(NetworkPeerId,int)"/>.
         /// </summary>

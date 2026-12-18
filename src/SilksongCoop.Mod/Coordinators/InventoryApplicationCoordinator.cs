@@ -253,6 +253,104 @@ namespace SilksongCoop.Mod.Coordinators
             }
         }
 
+        /// <summary>
+        /// Unlocks a tool that came from a partner. The game's upgrade tools carry a
+        /// <c>getReplaces</c> side effect (ReplaceToolEquips + Lock) that rewrites the local
+        /// crest slots / extra tool equips. Each player keeps their own equipped loadout, so the
+        /// local loadout is snapshotted (reflection: the check harness has no ToolCrestsData
+        /// shim) and restored right after the unlock.
+        /// </summary>
+        private static void UnlockToolKeepingOwnLoadout(ToolItem tool)
+        {
+            if (tool == null) return;
+            object? pd = PlayerData.instance;
+            object? toolEquips = null;
+            object? extraEquips = null;
+            string crestId = string.Empty;
+            object? crestSaved = null;
+            bool hasCrest = false;
+            var extraSaved = new List<KeyValuePair<string, object?>>();
+            try
+            {
+                if (pd != null)
+                {
+                    var pdType = pd.GetType();
+                    toolEquips = pdType.GetField("ToolEquips")?.GetValue(pd);
+                    extraEquips = pdType.GetField("ExtraToolEquips")?.GetValue(pd);
+                    crestId = pdType.GetField("CurrentCrestID")?.GetValue(pd) as string ?? string.Empty;
+                    if (toolEquips != null && !string.IsNullOrEmpty(crestId))
+                    {
+                        var getData = FindMethod(toolEquips.GetType(), "GetData", 1, typeof(string));
+                        if (getData != null)
+                        {
+                            crestSaved = getData.Invoke(toolEquips, new object[] { crestId });
+                            hasCrest = true;
+                        }
+                    }
+                    if (extraEquips != null)
+                    {
+                        var getNames = FindMethod(extraEquips.GetType(), "GetValidNames", 0, null);
+                        var getData = FindMethod(extraEquips.GetType(), "GetData", 1, typeof(string));
+                        if (getNames != null && getData != null)
+                        {
+                            var names = getNames.Invoke(extraEquips, null) as System.Collections.IEnumerable;
+                            if (names != null)
+                            {
+                                foreach (object? nameObj in names)
+                                {
+                                    if (nameObj is string name)
+                                        extraSaved.Add(new KeyValuePair<string, object?>(name, getData.Invoke(extraEquips, new object[] { name })));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // snapshot failure must never block the unlock itself
+            }
+
+            tool.Unlock(null, ToolItem.PopupFlags.None);
+
+            try
+            {
+                if (hasCrest && toolEquips != null && crestSaved != null)
+                {
+                    var setData = FindMethod(toolEquips.GetType(), "SetData", 2, typeof(string));
+                    setData?.Invoke(toolEquips, new object?[] { crestId, crestSaved });
+                }
+                if (extraEquips != null && extraSaved.Count > 0)
+                {
+                    var setData = FindMethod(extraEquips.GetType(), "SetData", 2, typeof(string));
+                    if (setData != null)
+                    {
+                        for (int i = 0; i < extraSaved.Count; i++)
+                            setData.Invoke(extraEquips, new object?[] { extraSaved[i].Key, extraSaved[i].Value });
+                    }
+                }
+            }
+            catch
+            {
+                // restore failure leaves the game's normal unlock result in place
+            }
+        }
+
+        private static MethodInfo? FindMethod(Type type, string name, int parameterCount, Type? firstParameterType)
+        {
+            var methods = type.GetMethods(BindingFlags.Instance | BindingFlags.Public);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                var method = methods[i];
+                if (!string.Equals(method.Name, name, StringComparison.Ordinal)) continue;
+                var parameters = method.GetParameters();
+                if (parameters.Length != parameterCount) continue;
+                if (firstParameterType != null && parameters[0].ParameterType != firstParameterType) continue;
+                return method;
+            }
+            return null;
+        }
+
         public void ApplyRemoteItemUnlock(string itemId, ItemCategory category)
             => TryApplyRemoteItemUnlock(itemId, category);
 
@@ -301,7 +399,7 @@ namespace SilksongCoop.Mod.Coordinators
                             if (!catalogReady) return UnlockResult.Retry;
                             var tool = ToolItemManager.GetToolByName(itemId);
                             if (tool == null) return UnlockResult.Rejected;
-                            tool.Unlock(null, ToolItem.PopupFlags.None);
+                            UnlockToolKeepingOwnLoadout(tool);
                             break;
 
                         case ItemCategory.Ability:
@@ -314,7 +412,7 @@ namespace SilksongCoop.Mod.Coordinators
                             }
                             var toolSkill = catalogReady ? ToolItemManager.GetToolByName(itemId) : null;
                             if (toolSkill != null)
-                                toolSkill.Unlock(null, ToolItem.PopupFlags.None);
+                                UnlockToolKeepingOwnLoadout(toolSkill);
                             else if (Hooks.InventoryHooks.IsAllowedSaveBool(itemId, category))
                                 playerData.SetBool(itemId, true);
                             else

@@ -46,7 +46,15 @@ namespace SilksongCoop.Core.State
             public bool Alive;
             public float X;
             public float Y;
+            // True while the peer is bound in a Rebind cocoon: not up (cannot fight, rescue
+            // or be a revive target) but not gone either; a friend's Bind frees them.
+            public bool Downed;
         }
+
+        // Set while a fight-watch or Rebind cocoon holds the spectator countdown: the timer
+        // must not run out and request a partner revive while the fight outcome / rescue is
+        // still pending. Cleared by every normal exit from the spectator state.
+        private bool _holdSpectatingCountdown;
 
         private readonly Dictionary<NetworkPeerId, PartnerState> _partners =
             new Dictionary<NetworkPeerId, PartnerState>();
@@ -86,11 +94,7 @@ namespace SilksongCoop.Core.State
                 {
                     if (_partners.Count > 0)
                     {
-                        foreach (var partner in _partners.Values)
-                        {
-                            if (partner.Alive) return true;
-                        }
-                        return false;
+                        return AnyPartnerAliveLocked();
                     }
                     return _isPartnerAlive;
                 }
@@ -114,6 +118,22 @@ namespace SilksongCoop.Core.State
         {
             get { lock (_lock) { return _remainingSpectatorTime; } }
             private set { lock (_lock) { _remainingSpectatorTime = value; } }
+        }
+
+        /// <summary>
+        /// True while a fight-watch or Rebind flow holds the spectator countdown: the timer does
+        /// not tick and does not request a partner revive until the flow releases it.
+        /// </summary>
+        public bool HoldSpectatingCountdown
+        {
+            get { lock (_lock) { return _holdSpectatingCountdown; } }
+            set { lock (_lock) { _holdSpectatingCountdown = value; } }
+        }
+
+        /// <summary>True when the local player is bound in a Rebind cocoon (waiting for a friend's Bind).</summary>
+        public bool IsDowned
+        {
+            get { lock (_lock) { return _currentState == DeathState.Downed; } }
         }
 
         private float _reviveCooldownDuration = 20.0f;
@@ -156,7 +176,7 @@ namespace SilksongCoop.Core.State
                             float dy = partner.Y - _localDeathPosition.Y;
                             float distanceSq = dx * dx + dy * dy;
 
-                            if (partner.Alive)
+                            if (partner.Alive && !partner.Downed)
                             {
                                 if (distanceSq < anyAliveDistance)
                                 {
@@ -334,7 +354,8 @@ namespace SilksongCoop.Core.State
                     }
 
                     enterWipe = _currentState == DeathState.Spectating ||
-                                _currentState == DeathState.RespawningAtPartner;
+                                _currentState == DeathState.RespawningAtPartner ||
+                                _currentState == DeathState.Downed;
                 }
 
                 if (enterWipe)
@@ -369,7 +390,8 @@ namespace SilksongCoop.Core.State
                     _isPartnerAlive = anyAlive;
                     enterWipe = !anyAlive &&
                                 (_currentState == DeathState.Spectating ||
-                                 _currentState == DeathState.RespawningAtPartner);
+                                 _currentState == DeathState.RespawningAtPartner ||
+                                 _currentState == DeathState.Downed);
                 }
 
                 if (enterWipe)
@@ -403,6 +425,7 @@ namespace SilksongCoop.Core.State
                 foreach (var partner in _partners.Values)
                 {
                     partner.Alive = true;
+                    partner.Downed = false;
                     partner.X = partnerX;
                     partner.Y = partnerY;
                 }
@@ -423,6 +446,7 @@ namespace SilksongCoop.Core.State
 
                 var partner = GetOrCreatePartnerLocked(peer);
                 partner.Alive = true;
+                partner.Downed = false;
                 partner.X = partnerX;
                 partner.Y = partnerY;
                 _isPartnerAlive = true;
@@ -514,7 +538,7 @@ namespace SilksongCoop.Core.State
         {
             lock (_lock)
             {
-                if (_partners.TryGetValue(peer, out var partner)) return partner.Alive;
+                if (_partners.TryGetValue(peer, out var partner)) return partner.Alive && !partner.Downed;
                 // Unknown peer on the legacy single-partner path: fall back to the
                 // aggregate flag so existing callers keep their behaviour.
                 return _isPartnerAlive;
@@ -575,14 +599,37 @@ namespace SilksongCoop.Core.State
         {
             foreach (var partner in _partners.Values)
             {
-                if (partner.Alive) return true;
+                if (partner.Alive && !partner.Downed) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when a living partner exists who is not bound in a cocoon and not watching: the
+        /// condition under which a lethal death becomes a Rebind down.
+        /// </summary>
+        private bool AnyPartnerUpLocked()
+        {
+            if (_partners.Count == 0) return _isPartnerAlive;
+            foreach (var partner in _partners.Values)
+            {
+                if (partner.Alive && !partner.Downed) return true;
             }
             return false;
         }
 
         private void EnterTeamWipe(float x, float y)
         {
-            CurrentState = DeathState.TeamWipe;
+            lock (_lock)
+            {
+                _currentState = DeathState.TeamWipe;
+                _holdSpectatingCountdown = false;
+                _reviveTargetPeer = null;
+                foreach (var partner in _partners.Values)
+                {
+                    partner.Downed = false;
+                }
+            }
             OnTeamWipeTriggered?.Invoke();
 
             var packet = new DeathLifecyclePacket
@@ -605,7 +652,9 @@ namespace SilksongCoop.Core.State
         {
             try
             {
-                if (CurrentState == DeathState.Spectating)
+                bool holdCountdown;
+                lock (_lock) holdCountdown = _holdSpectatingCountdown;
+                if (CurrentState == DeathState.Spectating && !holdCountdown)
                 {
                     RemainingSpectatorTime -= deltaTime;
                     if (RemainingSpectatorTime <= 0f)
@@ -681,6 +730,7 @@ namespace SilksongCoop.Core.State
                 _remainingSpectatorTime = 0f;
                 _reviveTargetPeer = null;
                 _pendingSoloBenchRespawn = false;
+                _holdSpectatingCountdown = false;
             }
 
             // Legacy completion path (tests and single-partner callers). The plugin now
@@ -716,11 +766,13 @@ namespace SilksongCoop.Core.State
                 _currentState = DeathState.Alive;
                 _remainingSpectatorTime = 0f;
                 _lastPartnerPosition = (x, y);
+                _holdSpectatingCountdown = false;
 
                 if (targetPeer.HasValue &&
                     _partners.TryGetValue(targetPeer.Value, out var partner))
                 {
                     partner.Alive = true;
+                    partner.Downed = false;
                     partner.X = x;
                     partner.Y = y;
                 }
@@ -750,6 +802,7 @@ namespace SilksongCoop.Core.State
             lock (_lock)
             {
                 _reviveTargetPeer = null;
+                _holdSpectatingCountdown = false;
                 if (_currentState == DeathState.RespawningAtPartner)
                 {
                     _currentState = DeathState.Alive;
@@ -817,6 +870,7 @@ namespace SilksongCoop.Core.State
                     _remainingSpectatorTime = 0f;
                     _reviveTargetPeer = null;
                     _adoptedEpochDuringRespawn = false;
+                    _holdSpectatingCountdown = false;
                     _pendingSoloBenchRespawn = !notifyPartner && !notifyImmediately;
 
                     if (notifyPartner)
@@ -907,6 +961,7 @@ namespace SilksongCoop.Core.State
                 _currentState = DeathState.Alive;
                 _remainingSpectatorTime = 0f;
                 _reviveTargetPeer = null;
+                _holdSpectatingCountdown = false;
                 notifySoloBenchRespawn = _pendingSoloBenchRespawn;
                 _pendingSoloBenchRespawn = false;
 
@@ -938,6 +993,138 @@ namespace SilksongCoop.Core.State
             }
         }
 
+        #region Rebind cocoon
+
+        /// <summary>
+        /// Enters the local Rebind downed state: the player is bound in a cocoon instead of
+        /// dying and waits for a friend's Bind. Requires at least one living partner; the
+        /// other peers are told through the same SoloDeathOccurred packet as a normal down
+        /// so team-wipe detection and clone visibility stay coherent.
+        /// </summary>
+        public bool EnterDowned(float x, float y)
+        {
+            try
+            {
+                lock (_lock)
+                {
+                    if (_currentState == DeathState.TeamWipe) return false;
+                    if (_currentState == DeathState.Downed) return true;
+                    if (!AnyPartnerUpLocked()) return false;
+
+                    _localDeathPosition = (x, y);
+                    _reviveTargetPeer = null;
+                    _currentState = DeathState.Downed;
+                    _remainingSpectatorTime = 0f;
+                    _holdSpectatingCountdown = false;
+                }
+
+                OnSoloDeathSuppressed?.Invoke(x, y);
+
+                var packet = new DeathLifecyclePacket
+                {
+                    Header = new PacketHeader(PacketType.PlayerDeath, 4, 0, NetworkClock.NowMs),
+                    EventType = DeathEventType.SoloDeathOccurred,
+                    CoordinateX = x,
+                    CoordinateY = y,
+                    RemainingSeconds = 0f,
+                    Epoch = CurrentEpoch
+                };
+                OnOutgoingDeathPacket?.Invoke(packet);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log($"[DeathLifecycleCoordinator] EnterDowned error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// The local down ended without a death (a friend's Bind freed the player, or a won
+        /// boss fight brought them back). Only touches a state that is still Downed; the
+        /// alive announcement is sent by <see cref="ConfirmReviveAtPartner"/>.
+        /// </summary>
+        public void LeaveDowned()
+        {
+            lock (_lock)
+            {
+                if (_currentState == DeathState.Downed)
+                {
+                    _currentState = DeathState.Alive;
+                    _remainingSpectatorTime = 0f;
+                    _reviveTargetPeer = null;
+                    _holdSpectatingCountdown = false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// The local down ended as a death (window ran out, Jump let go, everyone down):
+        /// release the downed latch so the normal death path (game Die / PlayerDead hook)
+        /// decides between spectator and bench respawn. A TeamWipe state is kept as is.
+        /// </summary>
+        public void EndDownedAsDeath()
+        {
+            lock (_lock)
+            {
+                if (_currentState == DeathState.Downed)
+                {
+                    _currentState = DeathState.Alive;
+                    _remainingSpectatorTime = 0f;
+                    _reviveTargetPeer = null;
+                }
+                _holdSpectatingCountdown = false;
+            }
+        }
+
+        /// <summary>Marks a peer as bound in a cocoon (host accepted its Down).</summary>
+        public void OnRemotePartnerDowned(NetworkPeerId peer, float x, float y, float windowSeconds)
+        {
+            lock (_lock)
+            {
+                if (_currentState == DeathState.TeamWipe) return;
+                var partner = GetOrCreatePartnerLocked(peer);
+                partner.Alive = false;
+                partner.Downed = true;
+                partner.X = x;
+                partner.Y = y;
+                _isPartnerAlive = AnyPartnerAliveLocked();
+            }
+        }
+
+        /// <summary>True when the peer is bound in a cocoon (downed, not up).</summary>
+        public bool IsRemotePeerDowned(NetworkPeerId peer)
+        {
+            lock (_lock)
+            {
+                return _partners.TryGetValue(peer, out var partner) && partner.Downed;
+            }
+        }
+
+        /// <summary>
+        /// Host-ordered outcome of a peer's down: Freed (up again with the Bind's heal) or
+        /// Ended (a death after all). The peer's own revive/death packets follow separately;
+        /// this only clears the cocoon latch so it cannot be counted as alive or as a rescuer.
+        /// </summary>
+        public void HandleRebindOutcome(NetworkPeerId peer, bool freed, byte heal)
+        {
+            lock (_lock)
+            {
+                if (!_partners.TryGetValue(peer, out var partner)) return;
+                partner.Downed = false;
+                if (freed)
+                {
+                    partner.Alive = true;
+                }
+                else
+                {
+                    partner.Alive = false;
+                }
+                _isPartnerAlive = AnyPartnerAliveLocked();
+            }
+        }
+
+        #endregion
         #endregion
     }
 }

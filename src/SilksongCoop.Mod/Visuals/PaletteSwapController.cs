@@ -29,6 +29,9 @@ namespace SilksongCoop.Mod.Visuals
         private float _lastAppliedHueShift = -1f;
         private bool _needsUpdate = true;
         private bool _spriteOperationFailureLogged;
+        // Optional owner-chosen hue shift (player look, 0x65). When set it overrides the slot
+        // colour for every slot, including slot 0 (the host's clone and the local host hero).
+        private float? _customHueShift;
 
         // P1: frame throttle for the periodic LateUpdate re-assertion
         private const int EnforceIntervalFrames = 30;
@@ -41,6 +44,10 @@ namespace SilksongCoop.Mod.Visuals
         /// <summary>Current player slot: 0 = host/default red, 1 = Player 2 (azure), 2 = Player 3 (magenta).</summary>
         public int PlayerSlot => _playerSlot;
         public float HueShift => _hueShift;
+        /// <summary>True when an explicit owner-chosen dress hue overrides the slot colour.</summary>
+        public bool HasCustomHue => _customHueShift.HasValue;
+        /// <summary>The explicit owner-chosen dress hue shift, or null when the slot colour applies.</summary>
+        public float? CustomHueShift => _customHueShift;
 
         #endregion
 
@@ -167,9 +174,11 @@ namespace SilksongCoop.Mod.Visuals
                 // getter allocates managed arrays (and instances materials) 60+ times per
                 // second — heavy GC churn / native memory pressure during long sessions.
                 // PERF-01: Player 1 (Host) never uses a hue shift or custom palette.
-                // Guard the periodic enforcement so it only runs if _playerSlot > 0 (Player 2/3),
-                // completely avoiding redundant ApplyPaletteSwap() traversal on Player 1 every 30 frames.
-                bool periodicEnforce = _playerSlot > 0 && (Time.frameCount - _lastEnforceFrame >= EnforceIntervalFrames);
+                // Guard the periodic enforcement so it only runs if _playerSlot > 0 (Player 2/3)
+                // or the owner picked an explicit dress colour, completely avoiding redundant
+                // ApplyPaletteSwap() traversal on an uncoloured Player 1 every 30 frames.
+                bool hasHue = _playerSlot > 0 || _customHueShift.HasValue;
+                bool periodicEnforce = hasHue && (Time.frameCount - _lastEnforceFrame >= EnforceIntervalFrames);
                 // CacheComponents() is the allocating path (GetComponentsInChildren arrays, a
                 // fresh Material[][] and per-renderer sharedMaterials copies). Keep it tied to
                 // real hierarchy changes and let the periodic colored-slot tick re-assert the
@@ -187,7 +196,8 @@ namespace SilksongCoop.Mod.Visuals
                 {
                     // Pick up runtime hue changes (settings slider) for every colored slot
                     // instance, including remote clones that the slider cannot address.
-                    if (_playerSlot > 0)
+                    // An explicit owner-chosen hue (player look) takes precedence.
+                    if (_playerSlot > 0 && !_customHueShift.HasValue)
                     {
                         float? configured = SilksongCoopPlugin.Instance?.GetPlayerSlotHueShift(_playerSlot);
                         if (configured.HasValue && Math.Abs(configured.Value - _hueShift) > 0.001f)
@@ -245,6 +255,37 @@ namespace SilksongCoop.Mod.Visuals
         }
 
         /// <summary>
+        /// Sets (or clears) the owner-chosen dress hue (player look packet 0x65). A custom hue
+        /// overrides the slot colour for every slot, including slot 0 (host red), so a host who
+        /// picked a colour shows it on their clone and on their own hero. Passing null restores
+        /// the slot colour (<paramref name="slotHueShift"/> is stored as that slot's hue).
+        /// </summary>
+        /// <param name="hueShift">Hue shift in turns (0..1), or null to use the slot colour.</param>
+        /// <param name="slotHueShift">The slot's configured hue shift, used when <paramref name="hueShift"/> is null.</param>
+        public void SetCustomHueShift(float? hueShift, float slotHueShift)
+        {
+            try
+            {
+                _hueShift = NormalizeHueShift(slotHueShift);
+                _customHueShift = hueShift.HasValue ? NormalizeHueShift(hueShift.Value) : (float?)null;
+                _needsUpdate = true;
+                ApplyPaletteSwap();
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[PaletteSwapController] SetCustomHueShift error: {ex.Message}");
+            }
+        }
+
+        private static float NormalizeHueShift(float value)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value)) return 0f;
+            float normalized = value % 1f;
+            if (normalized < 0f) normalized += 1f;
+            return normalized;
+        }
+
+        /// <summary>
         /// Applies the palette swap to all sprites and renderers.
         /// </summary>
         public void ApplyPaletteSwap()
@@ -266,7 +307,9 @@ namespace SilksongCoop.Mod.Visuals
                     CacheComponents();
                 }
 
-                float targetHue = _playerSlot > 0 ? _hueShift : PaletteSwapMath.Player1HueShift;
+                // A custom owner-chosen hue wins over the slot colour (even for slot 0).
+                bool applyHue = _customHueShift.HasValue || _playerSlot > 0;
+                float targetHue = _customHueShift ?? (_playerSlot > 0 ? _hueShift : PaletteSwapMath.Player1HueShift);
 
                 // 1. Apply to all tk2dSprites
                 if (_sprites != null)
@@ -281,7 +324,7 @@ namespace SilksongCoop.Mod.Visuals
 
                         try
                         {
-                            if (_playerSlot > 0)
+                            if (applyHue)
                             {
                                 sprite.EnableKeyword(PaletteSwapMath.KeywordHueShift);
                                 sprite.DisableKeyword(PaletteSwapMath.KeywordRecolour);
@@ -344,7 +387,7 @@ namespace SilksongCoop.Mod.Visuals
                                     var mat = materials[m];
                                     if (mat == null) continue;
 
-                                    if (_playerSlot > 0)
+                                    if (applyHue)
                                     {
                                         mat.EnableKeyword(PaletteSwapMath.KeywordHueShift);
                                         mat.DisableKeyword(PaletteSwapMath.KeywordRecolour);

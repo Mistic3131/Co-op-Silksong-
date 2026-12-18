@@ -51,9 +51,26 @@ namespace SilksongCoop.Core.Protocol
         MapProgress         = 0x5D,
         /// <summary>Boss defeat PlayerData flags and Silk Heart count (silkRegenMax).</summary>
         BossProgress        = 0x5E,
-        /// <summary>Short gameplay signal between partners (call for help, danger, thanks).</summary>
-        CoopSignal          = 0x5F,
+        // 0x5F (CoopSignal, the removed F8 "call partner" ping) is retired and must not be reused.
         /// <summary>World unlocks: fast travel stations/tubes, map pins/markers and bench/cocoon scene sets.</summary>
-        WorldUnlockSync     = 0x60
+        WorldUnlockSync     = 0x60,
+
+        // Co-op social, rules and boss coordination (0x61 - 0x6F) — additive, protocol stays v15.
+        /// <summary>Chat lines: player messages and host-broadcast system announcements.</summary>
+        ChatMessage         = 0x61,
+        /// <summary>Boss fight coordination: arena presence, wait-for-all state, go signal, boss HP scaling.</summary>
+        BossCoop            = 0x62,
+        /// <summary>Rebind rescue: a downed player's cocoon, the friend's Bind heal and the release.</summary>
+        RebindCocoon        = 0x63,
+        /// <summary>Session flow: waiting room presence, ready flags and the synchronised start signal.</summary>
+        SessionFlow         = 0x64,
+        /// <summary>Player look: chosen dress colour and display name shown to the other players.</summary>
+        PlayerLook          = 0x65,
+        /// <summary>Shared death wallet: a rosary cocoon every player sees and anyone can break.</summary>
+        WalletCocoon        = 0x66,
+        /// <summary>Shared cutscenes (memory scenes) and personal rides (Bellway, caravan).</summary>
+        CutsceneRide        = 0x67,
+        /// <summary>Host rules changed in chat: /set bosshp, bosshpfixed, bosswait, rebind*.</summary>
+        HostRules           = 0x68
     }
 }

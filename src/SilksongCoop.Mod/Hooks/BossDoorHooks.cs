@@ -29,6 +29,12 @@ namespace SilksongCoop.Mod.Hooks
                 if (startBattle != null && startBattlePrefix != null)
                     _harmony.Patch(startBattle, prefix: new HarmonyMethod(startBattlePrefix));
 
+                var waveEnd = AccessTools.Method(typeof(BattleScene), nameof(BattleScene.WaveEnd));
+                var waveEndPrefix = typeof(BossDoorHooks).GetMethod(nameof(PrefixWaveEnd),
+                    BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (waveEnd != null && waveEndPrefix != null)
+                    _harmony.Patch(waveEnd, prefix: new HarmonyMethod(waveEndPrefix));
+
                 SilksongCoopPlugin.LogInfo("[BossDoor] BattleScene door hooks installed");
             }
             catch (Exception ex)
@@ -67,7 +73,24 @@ namespace SilksongCoop.Mod.Hooks
         {
             try
             {
-                return !BossArenaDoorSync.ShouldSuppressBattleStart(__instance);
+                if (BossArenaDoorSync.ShouldSuppressBattleStart(__instance)) return false;
+                if (BossCoopService.ShouldHoldBattleStart(__instance)) return false;
+                BossCoopService.OnBattleSceneStarting(__instance);
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static bool PrefixWaveEnd(BattleScene __instance)
+        {
+            try
+            {
+                var sync = SilksongCoopPlugin.Instance?.EnemySync;
+                if (sync == null) return true;
+                return !sync.ShouldSuppressLocalWaveEnd(__instance);
             }
             catch
             {

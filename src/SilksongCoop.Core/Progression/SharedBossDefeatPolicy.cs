@@ -29,6 +29,8 @@ namespace SilksongCoop.Core.Progression
             "defeatedBoneFlyerGiant",
             "defeatedBoneFlyerGiantGolemScene",
             "defeatedAntTrapper",
+            // Act 1 guard in the Far Fields (Bone_East_25, Bone Hunter Throw): PlayerData.cs:1342.
+            "defeatedGuardBoneEast25",
             "defeatedVampireGnatBoss",
             "defeatedCrowCourt",
             "defeatedWispPyreEffigy",

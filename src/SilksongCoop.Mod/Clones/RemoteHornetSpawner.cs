@@ -170,6 +170,13 @@ namespace SilksongCoop.Mod.Clones
                 var controller = cloneGo.AddComponent<RemotePlayerController>();
                 controller.Initialize(peerId, playerSlot);
 
+                // Apply the owner's chosen dress colour (player look 0x65) if it already arrived.
+                var look = SilksongCoop.Mod.State.PlayerLookService.GetPeerLook(peerId);
+                if (look.HasColor)
+                {
+                    controller.SetCustomHueShift(look.Color.ComputeDressHueShift(), hueShift);
+                }
+
                 if (animator.Library != null)
                 {
                     controller.SetAnimationLibrary(animator.Library);
@@ -566,6 +573,69 @@ namespace SilksongCoop.Mod.Clones
             
             return false;
         }
+
+        /// <summary>
+        /// Returns the active remote player controller for the peer, or null when no clone exists.
+        /// </summary>
+        /// <param name="peerId">The peer identifier.</param>
+        public RemotePlayerController? GetController(NetworkPeerId peerId)
+        {
+            try
+            {
+                if (_activeClones.TryGetValue(peerId, out var controller) && controller != null &&
+                    controller.gameObject != null)
+                {
+                    return controller;
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] GetController error: {ex.Message}");
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// World-space anchor for the nickname tag above the peer's clone: the top of the clone's
+        /// sprite bounds when available (independent of the -1 facing localScale), otherwise the
+        /// clone position raised by a default head offset. Returns false when the clone does not
+        /// exist or is hidden (other room / dead partner / not yet arrived), so the name tag is
+        /// never drawn for an invisible clone.
+        /// </summary>
+        /// <param name="peerId">The peer identifier.</param>
+        /// <param name="anchor">World position of the top-centre of the clone.</param>
+        public bool TryGetRemoteNameAnchor(NetworkPeerId peerId, out Vector3 anchor)
+        {
+            anchor = default;
+            try
+            {
+                if (!_activeClones.TryGetValue(peerId, out var controller) || controller == null)
+                    return false;
+                if (!controller.IsPresentInScene) return false;
+                var go = controller.gameObject;
+                if (go == null || !go.activeInHierarchy) return false;
+
+                var pos = controller.transform.position;
+                float top = pos.y + DefaultNameAnchorHeight;
+                var sprite = go.GetComponent<tk2dSprite>();
+                if (sprite != null && sprite.Collection != null)
+                {
+                    var bounds = sprite.GetBounds();
+                    if (bounds.size.y > 0.01f && bounds.size.y < 20f)
+                        top = Mathf.Max(pos.y + 0.5f, bounds.max.y);
+                }
+                anchor = new Vector3(pos.x, top, pos.z);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[RemoteHornetSpawner] TryGetRemoteNameAnchor error: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Fallback height of Hornet's head above the clone pivot when sprite bounds are unavailable.</summary>
+        private const float DefaultNameAnchorHeight = 1.7f;
 
         /// <summary>
         /// Checks if a remote player clone exists for the specified peer.

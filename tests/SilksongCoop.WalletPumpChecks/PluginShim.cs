@@ -316,7 +316,6 @@ namespace SilksongCoop.Mod
         public ConfigShim? Config => null;
         public void StartCoroutine(IEnumerator routine) => throw new NotSupportedException();
         public void DisconnectFromSession(DisconnectReason reason) => throw new NotSupportedException();
-        internal void HandleRemoteCoopSignal(NetworkPeerId peer, SilksongCoop.Core.Protocol.Packets.CoopSignalPacket packet) { }
     }
 
     public sealed class ConfigShim

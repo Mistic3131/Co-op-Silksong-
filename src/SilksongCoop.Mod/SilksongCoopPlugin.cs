@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // SilksongCoopPlugin.cs - Main BepInEx plugin entry point for Silksong Co-op.
 // Coordinates session state, networking transports, vitals and inventory
 // synchronization, spectator & death lifecycle, and remote player cloning.
@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.13";
+        public const string PluginVersion = "4.1.14";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -189,6 +189,7 @@ namespace SilksongCoop.Mod
         public Coordinators.InventoryApplicationCoordinator InventoryCoordinator { get; private set; } = null!;
         public Coordinators.PeerHandshakeCoordinator HandshakeCoordinator { get; private set; } = null!;
         public Coordinators.IncomingPacketRouter PacketRouter { get; private set; } = null!;
+        public Coordinators.RebindCoordinator? RebindCoordinator { get; private set; }
 
         // Orchestrator services that decouple network hot-path from the plugin.
         private readonly System.Collections.Generic.List<ISyncOrchestrator> _orchestrators = new System.Collections.Generic.List<ISyncOrchestrator>();
@@ -331,6 +332,9 @@ namespace SilksongCoop.Mod
                 Logger.LogWarning($"[Coop] Failed to load config: {ex.Message}");
             }
 
+            try { Services.HostAutoSave.Install(Config); }
+            catch (Exception ex) { Logger.LogWarning($"[AutoSave] Install failed: {ex.Message}"); }
+
             // Initialize settings managers (Step 13)
             Keybinds = new KeybindManager(this);
             QualityPresets = new QualityPresetManager(this);
@@ -423,10 +427,21 @@ namespace SilksongCoop.Mod
             try { SilksongCoop.Mod.Hooks.StorySkipHooks.Install(); }
             catch (Exception ex) { Logger.LogWarning($"[StorySkip] hook install failed: {ex.Message}"); }
 
+            try { SilksongCoop.Mod.State.WalletCocoonController.Install(); }
+            catch (Exception ex) { Logger.LogWarning($"[Economy] Wallet cocoon install failed: {ex.Message}"); }
+
+            try { SilksongCoop.Mod.Hooks.CutsceneHooks.Install(); }
+            catch (Exception ex) { Logger.LogWarning($"[Cutscene] hook install failed: {ex.Message}"); }
+
+            try { SilksongCoop.Mod.Hooks.RebindHooks.Install(); }
+            catch (Exception ex) { Logger.LogWarning($"[Rebind] hook install failed: {ex.Message}"); }
+
             // Create Clone Spawner
             var spawnerGo = new GameObject("SilksongCoop_CloneSpawner");
             DontDestroyOnLoad(spawnerGo);
             CloneSpawner = spawnerGo.AddComponent<RemoteHornetSpawner>();
+            try { SilksongCoop.Mod.State.PlayerLookService.Install(this); }
+            catch (Exception ex) { Logger.LogWarning($"[PlayerLook] install failed: {ex.Message}"); }
 
             // Enemy/boss/world synchronization controller (HP, breakables, gates, pickups).
             var enemySyncGo = new GameObject("SilksongCoop_EnemySync");
@@ -523,6 +538,17 @@ namespace SilksongCoop.Mod
             DontDestroyOnLoad(uiGo);
             MenuUI = uiGo.AddComponent<CoopMenuUI>();
             MenuUI.Initialize(SessionState, SteamTransport, UdpTransport, Keybinds, QualityPresets);
+            try { Coordinators.SessionFlowCoordinator.EnsureInstalled(SessionState); }
+            catch (Exception ex) { Logger.LogWarning($"[SessionFlow] install failed: {ex.Message}"); }
+            try
+            {
+                if (_sessionService != null)
+                {
+                    RebindCoordinator = new Coordinators.RebindCoordinator(_sessionService, DeathCoordinator, () => MenuUI);
+                    RebindCoordinator.Initialize();
+                }
+            }
+            catch (Exception ex) { Logger.LogWarning($"[Rebind] init failed: {ex.Message}"); }
             if (_networkOrchestrator != null) _networkOrchestrator.Diagnostics = MenuUI?.Diagnostics;
             if (_vitalsSyncManager != null) _vitalsSyncManager.Diagnostics = MenuUI?.Diagnostics;
             if (_inventorySyncManager != null) _inventorySyncManager.Diagnostics = MenuUI?.Diagnostics;
@@ -541,6 +567,9 @@ namespace SilksongCoop.Mod
                 MenuUI!.Toasts.ShowInfo(
                     Loc.T("Press {0} for the co-op menu. {1} shows network diagnostics.", menuKey, diagKey), 6f);
             }
+
+            try { Services.ChatService.Install(this); }
+            catch (Exception ex) { Logger.LogWarning($"[Chat] Install failed: {ex.Message}"); }
 
             Logger.LogInfo($"Silksong Co-op initialization complete. Press {menuKey} in game for Co-op menu.");
         }
@@ -701,6 +730,7 @@ namespace SilksongCoop.Mod
             QuestStateSync?.ResetSession();
             VitalsSync?.ClearRemotePeers();
             DeathCoordinator?.ClearRemotePeers();
+            RebindCoordinator?.OnSessionReset();
 
             if (_reviveInvulnerabilityActive)
             {
@@ -1146,6 +1176,8 @@ namespace SilksongCoop.Mod
                 PumpPeerReadiness();
                 PacketRouter?.DrainDeferredPackets();
                 _sessionService?.Update();
+                try { Coordinators.SessionFlowCoordinator.Instance?.Tick(); }
+                catch (Exception ex) { Logger.LogWarning($"[SessionFlow] Tick failed: {ex.Message}"); }
                 _networkOrchestrator?.Update();
                 foreach (var orch in _orchestrators)
                 {
@@ -1156,6 +1188,12 @@ namespace SilksongCoop.Mod
                 UpdateDesyncDetector();
                 UpdateBindStateCue();
                 QuestStateSync?.Poll();
+                try { Services.HostAutoSave.Tick(); }
+                catch (Exception ex) { Logger.LogWarning($"[AutoSave] Tick failed: {ex.Message}"); }
+                try { SilksongCoop.Mod.Hooks.CutsceneHooks.Tick(); }
+                catch (Exception ex) { Logger.LogWarning($"[Cutscene] Tick failed: {ex.Message}"); }
+                SilksongCoop.Mod.State.WalletCocoonController.Tick();
+
 
                 bool isSpectating = (ReviveCoordinator?.Spectator.IsActive ?? false) ||
                                   Spectator.IsActive ||
@@ -1218,12 +1256,22 @@ namespace SilksongCoop.Mod
                 }
 
                 DeathCoordinator?.UpdateTick(Time.unscaledDeltaTime);
+                RebindCoordinator?.Update();
+                SilksongCoop.Mod.State.PlayerLookService.Tick();
+                try { Services.ChatService.Tick(); }
+                catch (Exception ex) { Logger.LogWarning($"[Chat] Tick failed: {ex.Message}"); }
             }
             catch (Exception ex)
             {
                 Logger.LogError($"[Coop] Exception in Update: {ex.Message}\n{ex.StackTrace}");
             }
         }
+
+        /// <summary>
+        /// SessionFlow forces a new game on a guest (shared opening). The game swaps PlayerData in
+        /// place; that must not be read as a save switch in gameplay (which disconnects the session).
+        /// </summary>
+        internal void ResetSaveScopeTrackingForNewGame() => _sessionSaveScope.Reset();
 
         internal void OnLeavingSave()
         {
@@ -1461,6 +1509,15 @@ namespace SilksongCoop.Mod
                 SilksongCoop.Mod.Hooks.BossFsmHooks.Uninstall();
                 SilksongCoop.Mod.Hooks.MapHooks.Uninstall();
                 SilksongCoop.Mod.Hooks.StorySkipHooks.Uninstall();
+                SilksongCoop.Mod.Services.HostAutoSave.Uninstall();
+                SilksongCoop.Mod.Services.ChatService.Uninstall();
+                RebindCoordinator?.Dispose();
+                RebindCoordinator = null;
+                SilksongCoop.Mod.Hooks.RebindHooks.Uninstall();
+                try { SilksongCoop.Mod.Hooks.CutsceneHooks.Uninstall(); } catch { }
+                SilksongCoop.Mod.State.WalletCocoonController.Uninstall();
+                SilksongCoop.Mod.State.PlayerLookService.Uninstall();
+                try { Coordinators.SessionFlowCoordinator.Uninstall(); } catch { }
 
                 // The spawner, enemy sync and menu are separate DontDestroyOnLoad objects;
                 // destroying only the plugin's own GameObject leaked them into a reloaded

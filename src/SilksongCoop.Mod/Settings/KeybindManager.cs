@@ -21,7 +21,13 @@ namespace SilksongCoop.Mod.Settings
         public const string ToggleMenu = "ToggleMenu";
         public const string ToggleSpectatorCamera = "ToggleSpectatorCamera";
         public const string ToggleDiagnostics = "ToggleDiagnostics";
-        public const string CallPartner = "CallPartner";
+        public const string ToggleChat = "ToggleChat";
+
+        /// <summary>
+        /// Default chat key, <c>UnityEngine.KeyCode.T</c> (116), expressed via
+        /// <see cref="KeyCode.A"/> so the minimal KeyCode stub linked by WalletPumpChecks compiles.
+        /// </summary>
+        private const KeyCode ChatDefaultKey = (KeyCode)((int)KeyCode.A + ('T' - 'A'));
 
         private static Type? _cachedKeyboardType;
         private static bool _keyboardTypeResolved;
@@ -138,7 +144,7 @@ namespace SilksongCoop.Mod.Settings
             _keybinds[ToggleMenu] = KeyCode.F10;
             _keybinds[ToggleSpectatorCamera] = KeyCode.F9;
             _keybinds[ToggleDiagnostics] = KeyCode.F11;
-            _keybinds[CallPartner] = KeyCode.F8;
+            _keybinds[ToggleChat] = ChatDefaultKey;
         }
 
         private void LoadFromConfig()

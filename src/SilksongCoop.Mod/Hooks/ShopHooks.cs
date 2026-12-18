@@ -30,6 +30,7 @@ namespace SilksongCoop.Mod.Hooks
         private static readonly FieldInfo? SavedItemField = Access<FieldInfo>(() => typeof(ShopItem).GetField("savedItem", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public));
         private static readonly FieldInfo? UpgradeFromField = Access<FieldInfo>(() => typeof(ShopItem).GetField("upgradeFromItem", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public));
         private static readonly FieldInfo? OperationNameField = Access<FieldInfo>(() => typeof(PlayerDataIntOperation).GetField("variableName", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public));
+        private static readonly FieldInfo? CaravanGroupsField = Access<FieldInfo>(() => typeof(CaravanTroupeHunter).GetField("currentListGroups", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public));
 
         private static T? Access<T>(Func<T?> getter) where T : class
         {
@@ -167,6 +168,57 @@ namespace SilksongCoop.Mod.Hooks
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[Coop] Exception in PostfixSetPurchased: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Simple shop purchases (not ShopItem.SetPurchased): <see cref="CaravanTroupeHunter"/>
+        /// sells map pins and sets the matching PlayerData bool (<c>CaravanTroupeHunter.PdBools</c>)
+        /// in <c>OnPurchasedItem</c>. The payment itself goes through CurrencyManager.TakeCurrency
+        /// in SimpleShopMenu.ConfirmYes and is already shared by the currency sync (paid once);
+        /// this hook replicates the granted bool to every peer through ShopPurchase.
+        /// The other SimpleShopMenuOwner shops (BayBoatbugShop / CaravanSpider travel) only set
+        /// per-player ride destinations (personal rides, not shared inventory) and
+        /// SimpleQuestsShopOwner only queues quests/deliveries covered by the quest sync.
+        /// </summary>
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(CaravanTroupeHunter), "OnPurchasedItem")]
+        public static void PostfixCaravanTroupeHunterPurchased(CaravanTroupeHunter __instance, int itemIndex)
+        {
+            try
+            {
+                if (RemoteApplyScope.IsActive) return;
+                if (__instance == null) return;
+                if (SilksongCoopPlugin.Instance?.SessionState?.IsConnected != true) return;
+                var sync = InventorySyncManager.Instance;
+                if (sync == null) return;
+                if (CaravanGroupsField?.GetValue(__instance) is not System.Collections.IList groups) return;
+                if (itemIndex < 0 || itemIndex >= groups.Count) return;
+                if (groups[itemIndex] is not CaravanTroupeHunter.PinGroups group) return;
+                if (!CaravanTroupeHunter.PdBools.TryGetValue(group, out string? boolName) || string.IsNullOrEmpty(boolName)) return;
+                if (!IsValidName(boolName)) return;
+                var playerData = PlayerData.instance;
+                if (playerData == null || !playerData.GetBool(boolName!)) return;
+
+                var packet = new ShopPurchasePacket
+                {
+                    Header = new PacketHeader(PacketType.ShopPurchase, NetworkChannels.Currency, 0, NetworkClock.NowMs),
+                    TransactionId = Guid.NewGuid(),
+                    BoolCount = 1,
+                    BoolNames = new[] { boolName! },
+                    BoolValues = new[] { true },
+                    IntCount = 0,
+                    IntNames = Array.Empty<string>(),
+                    IntValues = Array.Empty<int>(),
+                    ItemKind = (byte)ShopPurchaseItemKind.None,
+                    ItemName = string.Empty,
+                    UpgradeFromName = string.Empty
+                };
+                sync.SendShopPurchase(packet);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[ShopSync] CaravanTroupeHunter purchase hook error: {ex.Message}");
             }
         }
 

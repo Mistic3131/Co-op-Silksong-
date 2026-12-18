@@ -121,7 +121,7 @@ namespace SilksongCoop.Mod.Coordinators
                 var span = new ReadOnlySpan<byte>(data, offset, length);
                 if ((!_isSaveReadyProvider() || _deferredGamePackets.Count > 0) && IsKnownPeer(peer) &&
                     PacketHeader.TryReadFrom(span, out var header) &&
-                    header.IsValidPacketType && header.PacketId != PacketType.PeerReady)
+                    header.IsValidPacketType && header.PacketId != PacketType.PeerReady && header.PacketId != PacketType.SessionFlow)
                 {
                     if (header.PacketId == PacketType.TransformSync ||
                         header.PacketId == PacketType.ActionTrigger) return;
@@ -420,14 +420,6 @@ namespace SilksongCoop.Mod.Coordinators
                         _inventoryCoordinator.ProcessRemoteWorldUnlock(worldUnlock);
                         break;
 
-                    case PacketType.CoopSignal:
-                        CoopSignalPacket coopSignal;
-                        try { coopSignal = CoopSignalPacket.Deserialize(ref reader); }
-                        catch (FormatException) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        if (reader.Remaining != 0 || !PacketValidator.ValidateCoopSignal(coopSignal)) { _diagnosticsProvider()?.RecordRejected(); return; }
-                        SilksongCoopPlugin.Instance?.HandleRemoteCoopSignal(peer, coopSignal);
-                        break;
-
                     case PacketType.EnemyDropSync:
                         EnemyDropSyncPacket enemyDrops;
                         try { enemyDrops = EnemyDropSyncPacket.Deserialize(ref reader); }
@@ -481,6 +473,14 @@ namespace SilksongCoop.Mod.Coordinators
                         var item = ItemUnlockPacket.Deserialize(ref reader);
                         if (reader.Remaining != 0 || !PacketValidator.ValidateItemUnlock(item)) { _diagnosticsProvider()?.RecordRejected(); return; }
                         _inventoryCoordinator.ProcessRemoteUnlock(peer, item);
+                        break;
+
+                    default:
+                        if (!ExtendedPacketRouting.TryHandle(peer, header, ref reader))
+                        {
+                            _diagnosticsProvider()?.RecordRejected();
+                            return;
+                        }
                         break;
                 }
             }

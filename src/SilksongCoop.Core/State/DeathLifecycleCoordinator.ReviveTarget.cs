@@ -63,7 +63,7 @@ namespace SilksongCoop.Core.State
             foreach (var pair in _partners)
             {
                 var partner = pair.Value;
-                if (!partner.Alive) continue;
+                if (!partner.Alive || partner.Downed) continue;
 
                 float dx = partner.X - _localDeathPosition.X;
                 float dy = partner.Y - _localDeathPosition.Y;
