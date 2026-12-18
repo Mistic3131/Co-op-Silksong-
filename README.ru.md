@@ -56,6 +56,18 @@
 - Живая игра вдвоём на 4.1.12 пока **не проверялась**. До живой проверки считайте последнюю
   сборку кандидатом.
 
+## Бета-релизы
+
+Готовые бета-сборки прикреплены к GitHub prerelease:
+[Releases](https://github.com/Mistic3131/Co-op-Silksong-/releases). В каждом релизе:
+
+- `SilksongCoop_<версия>-coopfix<N>_plugin-only.zip` — два DLL для уже установленного
+  BepInEx 5.4.21;
+- `SilksongCoop_<версия>-coopfix<N>_full.zip` — полный пакет с BepInEx 5.4.21 и `winhttp.dll`.
+
+Бета-сборки предназначены для проверки: ставьте одинаковый релиз на оба клиента. Последняя бета:
+[4.1.12-beta (coopfix30)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.12-beta).
+
 ## Горячие клавиши
 
 - **F10** — открыть/закрыть кооп-меню

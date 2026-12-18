@@ -53,6 +53,19 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 - A live two-player game session has **not** been run for 4.1.12 yet. Treat the latest
   coop-fix build as a candidate until it is played through.
 
+## Beta releases
+
+Pre-built beta packages are attached to GitHub prereleases:
+[Releases](https://github.com/Mistic3131/Co-op-Silksong-/releases). Each release carries:
+
+- `SilksongCoop_<version>-coopfix<N>_plugin-only.zip` — both DLLs for an existing
+  BepInEx 5.4.21 install;
+- `SilksongCoop_<version>-coopfix<N>_full.zip` — full package with BepInEx 5.4.21 and
+  `winhttp.dll`.
+
+Beta builds are for testing: install the same release on both clients. Latest beta:
+[4.1.12-beta (coopfix30)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.12-beta).
+
 ## Hotkeys
 
 - **F10** — open/close the co-op menu
