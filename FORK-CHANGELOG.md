@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.20-beta (prerelease) | coopfix38 | 19.12 | late-join teleport to the host now works across rooms: the host announces its scene name (`HostScenePacket` 0x69) on change and every 1.5 s, the guest moves to the host's room through the game's own `BeginSceneTransition` (empty entry gate, fade-in restored on arrival) and lands on safe ground next to the host; same preconditions/timeout as before |
 | 4.1.19-beta (prerelease) | coopfix37 | 19.12 | fixes after the 4.1.18-beta two-player game: SessionFlow/Waiting Room removed (`0x64` ignored, every player loads its own save); chat command hints on "/" + command fixes (host `/set` works before a guest connects, rules reset per session, boss HP rolls back to 100%, host `rebindtime` owns the cocoon window); shared Act 1 cutscenes fixed (press steps pass validation, pending state/press queues, host priority by yielding, release/cancel applied even when also a skip state, FSM set on PlayMaker's execution stack, watchers rebuild on a packet); Spectate fixed (single `SpectatorState`, idempotent death hook, team-wipe rollback, one death path, revive confirmed after Respawn, fuller hero restore, same-room camera target, partner coordinates kept); late-join teleport to the host (waits for the opening, lands on safe ground); Act 1 story flags synced at handshake; host's already-open persistent objects announced on room seed |
 | 4.1.18-beta (prerelease) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
 | 4.1.17 (published) | coopfix35 | 18.12 | ability sync hook fix (`TeamCherry.SharedUtils.VariableExtensions.SetVariable` is the setter the FSM actually calls — `hasBrolly` from the guest now reaches the host) + ability polling; boss wait near the arena (`NearBoss` radius 22 for the 7 Room bosses); wave arenas (guest starts via host sync, no double `StartBattle`, wave follow, wave mobs are not treated as bosses); levers: scripted `SetActivatedInert`/`JoinedLevers` states + persistent lever replay; paid bell benches synced via `PersistentState`; bug-hunt fixes (shop tool loadout, spectator state after leaving save, wallet cocoon replica, `GateClosed` repeatable, Rebind scene hash/scene filter/restore, revive locks, cutscene pending state, bench checkpoint relay) |
@@ -42,6 +43,32 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.20-beta / coopfix38 (19.12.2026, beta prerelease)
+
+Follow-up to 4.1.19-beta: the late-join teleport now moves the guest to the host in any
+case, not only when both are already in the same room. Additive packet HostScene (0x69),
+protocol stays v15. Build 0 warnings / 0 errors, xUnit 2560/2560, BindingCheck 61/7,
+exe checks 54 / 8/8 / 33/33 / 50. Published as GitHub prerelease v4.1.20-beta.
+
+- **Host scene announcement**: the host sends HostScenePacket (its current gameplay scene
+  name; ASCII letters/digits/underscore only, validated) to all peers when the room changes
+  and as a 1.5 s keep-alive while connected, ready and in GameState.PLAYING. A guest stores
+  it only from its host peer (fresh for 4 s).
+- **Cross-room teleport**: when the host is in another scene, the guest starts the game's own
+  GameManager.BeginSceneTransition with the host's scene (EntryGateName empty, EntrySkip,
+  AlwaysUnloadUnusedAssets, Default visualization). On arrival the mod calls
+  GameManager.FadeSceneIn() once (an empty entry gate skips the fade-in), then with the host
+  in the same room places the hero on safe ground next to the host exactly as before
+  (GroundProber.TryFindSafeGround, body velocity zeroed, camera repositioned, chat note).
+- Same preconditions as before: the move waits for the opening (Opening_Sequence*),
+  cutscenes, scene transitions, an unready host, the guest being dead/downed/watching/in
+  spectator mode, or the hero not in control; cooldown 3 s between room jumps, at most 8
+  jumps, overall timeout 180 s. A host that changes rooms resends its new scene and the guest
+  follows on the next tick.
+- LateJoinTeleport.Install()/Uninstall() register/unregister the 0x69 handler from the
+  plugin startup/teardown.
+- Tests: LateJoinTeleportTests (packet round-trip/validation, additive type 0x69, wiring
+  source checks); xUnit 2560/2560.
 ## 4.1.19-beta / coopfix37 (19.12.2026, beta prerelease)
 
 Beta build after a two-player game on 4.1.17 / 4.1.18-beta. Build 0 warnings / 0 errors,

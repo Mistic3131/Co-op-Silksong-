@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.19";
+        public const string PluginVersion = "4.1.20";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -575,6 +575,9 @@ namespace SilksongCoop.Mod
 
             try { Services.ChatService.Install(this); }
             catch (Exception ex) { Logger.LogWarning($"[Chat] Install failed: {ex.Message}"); }
+
+            try { SilksongCoop.Mod.State.LateJoinTeleport.Install(); }
+            catch (Exception ex) { Logger.LogWarning($"[LateJoin] Install failed: {ex.Message}"); }
 
             Logger.LogInfo($"Silksong Co-op initialization complete. Press {menuKey} in game for Co-op menu.");
         }
@@ -1521,6 +1524,7 @@ namespace SilksongCoop.Mod
                 try { SilksongCoop.Mod.Hooks.CutsceneHooks.Uninstall(); } catch { }
                 SilksongCoop.Mod.State.WalletCocoonController.Uninstall();
                 SilksongCoop.Mod.State.PlayerLookService.Uninstall();
+                SilksongCoop.Mod.State.LateJoinTeleport.Uninstall();
 
                 // The spawner, enemy sync and menu are separate DontDestroyOnLoad objects;
                 // destroying only the plugin's own GameObject leaked them into a reloaded

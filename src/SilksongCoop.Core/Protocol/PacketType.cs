@@ -71,6 +71,8 @@ namespace SilksongCoop.Core.Protocol
         /// <summary>Shared cutscenes (memory scenes) and personal rides (Bellway, caravan).</summary>
         CutsceneRide        = 0x67,
         /// <summary>Host rules changed in chat: /set bosshp, bosshpfixed, bosswait, rebind*.</summary>
-        HostRules           = 0x68
+        HostRules           = 0x68,
+        /// <summary>The host's current gameplay scene name (late-join teleport to the host's room).</summary>
+        HostScene           = 0x69
     }
 }
