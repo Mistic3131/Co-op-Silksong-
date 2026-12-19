@@ -6,9 +6,9 @@
     <Nullable>enable</Nullable>
     <RootNamespace>SilksongCoop.Mod</RootNamespace>
     <AssemblyName>SilksongCoop.Mod</AssemblyName>
-    <Version>4.1.20</Version>
-    <AssemblyVersion>4.1.20.0</AssemblyVersion>
-    <FileVersion>4.1.20.0</FileVersion>
+    <Version>4.1.21</Version>
+    <AssemblyVersion>4.1.21.0</AssemblyVersion>
+    <FileVersion>4.1.21.0</FileVersion>
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
     <PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../../'))=/_/</PathMap>

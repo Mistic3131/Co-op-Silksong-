@@ -311,4 +311,7 @@
   <text key="The boss was beaten: back in">Босс повержен: возвращение в игру</text>
   <text key="Partner revive failed — reviving at the last bench.">Возрождение у напарника не удалось — возрождаемся у последней скамейки.</text>
   <text key="Moved to the host">Перенесены к хосту</text>
+  <text key="Move to the host? Type yes or no in chat">Переместиться к хосту? Напишите в чат: да или нет</text>
+  <text key="Moving to the host...">Переносим к хосту...</text>
+  <text key="Staying where you are">Остаёмся на месте</text>
 </translations>

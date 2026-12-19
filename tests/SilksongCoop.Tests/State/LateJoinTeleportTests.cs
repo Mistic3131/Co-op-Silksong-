@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using SilksongCoop.Core.Chat;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
 using Xunit;
@@ -100,6 +101,56 @@ namespace SilksongCoop.Tests
             Assert.Contains("SilksongCoop.Mod.State.LateJoinTeleport.Install();", plugin);
             Assert.Contains("SilksongCoop.Mod.State.LateJoinTeleport.Uninstall();", plugin);
             Assert.Contains("SilksongCoop.Mod.State.LateJoinTeleport.Tick();", plugin);
+        }
+
+        [Theory]
+        [InlineData("yes", YesNoAnswer.Yes)]
+        [InlineData("YES", YesNoAnswer.Yes)]
+        [InlineData("  Yes  ", YesNoAnswer.Yes)]
+        [InlineData("y", YesNoAnswer.Yes)]
+        [InlineData("да", YesNoAnswer.Yes)]
+        [InlineData("Да", YesNoAnswer.Yes)]
+        [InlineData("д", YesNoAnswer.Yes)]
+        [InlineData("1", YesNoAnswer.Yes)]
+        [InlineData("+", YesNoAnswer.Yes)]
+        [InlineData("no", YesNoAnswer.No)]
+        [InlineData("N", YesNoAnswer.No)]
+        [InlineData(" нет ", YesNoAnswer.No)]
+        [InlineData("н", YesNoAnswer.No)]
+        [InlineData("0", YesNoAnswer.No)]
+        [InlineData("-", YesNoAnswer.No)]
+        [InlineData("", YesNoAnswer.None)]
+        [InlineData("   ", YesNoAnswer.None)]
+        [InlineData("maybe", YesNoAnswer.None)]
+        [InlineData("yes please", YesNoAnswer.None)]
+        [InlineData("no way!", YesNoAnswer.None)]
+        [InlineData("/set bosshp 50", YesNoAnswer.None)]
+        public void YesNoAnswerParser_AcceptsOnlyWholeYesOrNoWords(string text, YesNoAnswer expected)
+        {
+            Assert.Equal(expected, SilksongCoop.Core.Chat.YesNoAnswerParser.Parse(text));
+        }
+
+        [Fact]
+        public void TeleportPrompt_AsksInChatAndWaitsForAnswer()
+        {
+            string file = ReadRepoFile("src/SilksongCoop.Mod/State/LateJoinTeleport.cs");
+            Assert.Contains("private enum Stage", file);
+            Assert.Contains("PromptPending", file);
+            Assert.Contains("internal static bool TryHandleChatInput(string? raw)", file);
+            Assert.Contains("YesNoAnswerParser.Parse(raw)", file);
+            Assert.Contains("_stage = Stage.PromptPending;", file);
+            Assert.Contains("Loc.T(\"Move to the host? Type yes or no in chat\")", file);
+            Assert.Contains("_stage = Stage.Armed;", file);
+            Assert.Contains("Loc.T(\"Moving to the host...\")", file);
+            Assert.Contains("_stage = Stage.Done;", file);
+            Assert.Contains("Loc.T(\"Staying where you are\")", file);
+            Assert.Contains("PromptReminderSeconds", file);
+            // The automatic move no longer happens without the answer: a declined guest stays.
+            Assert.Contains("if (_stage == Stage.Done) return;", file);
+
+            string chat = ReadRepoFile("src/SilksongCoop.Mod/Services/ChatService.cs");
+            Assert.Contains("if (SilksongCoop.Mod.State.LateJoinTeleport.TryHandleChatInput(text))", chat);
+            Assert.Contains("return;", chat);
         }
 
         private static string ReadRepoFile(string relativePath)

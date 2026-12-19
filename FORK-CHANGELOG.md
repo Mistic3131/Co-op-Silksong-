@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.21-beta (prerelease) | coopfix39 | 19.12 | late-join teleport now asks the guest in chat first ("Move to the host? Type yes or no in chat"): `yes` (да, y, д, 1, +) arms the move, `no` (нет, n, н, 0, -) leaves the guest where it is; the answer is consumed by the mod (not broadcast as chat); reminder every 20 s while pending; `YesNoAnswerParser` in Core |
 | 4.1.20-beta (prerelease) | coopfix38 | 19.12 | late-join teleport to the host now works across rooms: the host announces its scene name (`HostScenePacket` 0x69) on change and every 1.5 s, the guest moves to the host's room through the game's own `BeginSceneTransition` (empty entry gate, fade-in restored on arrival) and lands on safe ground next to the host; same preconditions/timeout as before |
 | 4.1.19-beta (prerelease) | coopfix37 | 19.12 | fixes after the 4.1.18-beta two-player game: SessionFlow/Waiting Room removed (`0x64` ignored, every player loads its own save); chat command hints on "/" + command fixes (host `/set` works before a guest connects, rules reset per session, boss HP rolls back to 100%, host `rebindtime` owns the cocoon window); shared Act 1 cutscenes fixed (press steps pass validation, pending state/press queues, host priority by yielding, release/cancel applied even when also a skip state, FSM set on PlayMaker's execution stack, watchers rebuild on a packet); Spectate fixed (single `SpectatorState`, idempotent death hook, team-wipe rollback, one death path, revive confirmed after Respawn, fuller hero restore, same-room camera target, partner coordinates kept); late-join teleport to the host (waits for the opening, lands on safe ground); Act 1 story flags synced at handshake; host's already-open persistent objects announced on room seed |
 | 4.1.18-beta (prerelease) | coopfix36 | 18.12 | persistent-value arrival rules ported from Silkbound (`PersistentArrivalPolicy`): an arriving lever value plays the lever's own hit (sound, animation, delayed gates), a gate value is left to its own activated lever, a live `StateChangeSequence` plays its states forward (`SetState(int)`, OnEnter events), a saved object whose FSM only checks `Activated` on load is sent along its done event one second after the value arrives (`DoneState`) |
@@ -43,6 +44,26 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.21-beta / coopfix39 (19.12.2026, beta prerelease)
+
+Follow-up to 4.1.20-beta: the late-join teleport no longer moves the guest silently — the
+chat asks first and only a "yes" moves. Protocol v15 (no new packets). Build 0 warnings /
+0 errors, xUnit 2582/2582, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50. Published
+as GitHub prerelease v4.1.21-beta.
+
+- **Chat prompt on join**: once the guest has loaded its save (and, for a new save, the
+  opening/first cinematics are over), the chat asks "Move to the host? Type yes or no in
+  chat" (reminded every 20 s while unanswered). The teleport is armed only by "yes"
+  (yes/y/да/д/1/+); "no" (no/n/нет/н/0/-) leaves the guest at its original position for the
+  rest of the session. Any other line is an ordinary chat message.
+- The answer is consumed locally by the mod (LateJoinTeleport.TryHandleChatInput called
+  from ChatService.OnLocalSubmit before the chat send) and is not broadcast as a player
+  message; system replies "Moving to the host..." / "Staying where you are".
+- After "yes" the previous behaviour applies unchanged: same room -> safe ground next to
+  the host; another room -> game scene transition to the host's scene (HostScene 0x69) and
+  then the placement; waits for cutscenes/transitions/dead/downed/spectator, 180 s timeout,
+  at most 8 room jumps.
+- Core: YesNoAnswerParser (YesNoAnswer.None/Yes/No); tests for the parser and wiring.
 ## 4.1.20-beta / coopfix38 (19.12.2026, beta prerelease)
 
 Follow-up to 4.1.19-beta: the late-join teleport now moves the guest to the host in any

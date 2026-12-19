@@ -1,5 +1,6 @@
 using System;
 using GlobalEnums;
+using SilksongCoop.Core.Chat;
 using SilksongCoop.Core.Localization;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
@@ -13,29 +14,39 @@ using UnityEngine;
 namespace SilksongCoop.Mod.State
 {
     /// <summary>
-    /// Brings a late-joining guest to the host: once the guest has loaded its save
-    /// (and, for a fresh save, finished the opening), it is moved next to the host.
-    /// The host keeps announcing its current scene name (<see cref="HostScenePacket"/>,
-    /// additive 0x69): when the host is in another room, the guest goes there with the
-    /// game's own scene transition first and is placed on safe ground next to the host
-    /// once both share the room. Runs once per connection; a cutscene, a room change or
-    /// a pending opening only postpones it. Nothing is done while the guest is dead,
+    /// Brings a late-joining guest to the host: once the guest has loaded its save (and, for
+    /// a fresh save, finished the opening), the chat asks whether it wants to move to the
+    /// host. Only a "yes" (see <see cref="YesNoAnswerParser"/>) arms the move; a "no" leaves
+    /// the guest where it is. The host keeps announcing its current scene name
+    /// (<see cref="HostScenePacket"/>, additive 0x69): when the host is in another room, the
+    /// guest goes there with the game's own scene transition first and is placed on safe
+    /// ground next to the host once both share the room. A cutscene, a room change or a
+    /// pending opening only postpones the move. Nothing is done while the guest is dead,
     /// downed, watching or in spectator mode, and a solo host is never touched.
     /// </summary>
     internal static class LateJoinTeleport
     {
+        private enum Stage
+        {
+            Idle,
+            PromptPending,
+            Armed,
+            Done
+        }
+
         private const float GiveUpSeconds = 180f;
         private const float RetryInterval = 0.25f;
         private const float HostSceneFreshSeconds = 4f;
         private const float HostSceneSendInterval = 1.5f;
+        private const float PromptReminderSeconds = 20f;
         private const int MaxSceneJumps = 8;
 
         private static bool _installed;
         private static bool _connectedLast;
-        private static bool _armed;
+        private static Stage _stage = Stage.Idle;
         private static float _armedAt;
         private static float _nextAttemptAt;
-        private static bool _done;
+        private static float _lastPromptAt = -100f;
         private static float _lastLogAt = -10f;
 
         // Guest: where the host is right now (from HostScenePacket).
@@ -79,9 +90,9 @@ namespace SilksongCoop.Mod.State
         public static void Reset()
         {
             _connectedLast = false;
-            _armed = false;
-            _done = false;
+            _stage = Stage.Idle;
             _nextAttemptAt = 0f;
+            _lastPromptAt = -100f;
             _hostScene = string.Empty;
             _hostSceneAt = -100f;
             _nextSceneJumpAt = 0f;
@@ -103,7 +114,7 @@ namespace SilksongCoop.Mod.State
                 if (session.IsConnected == true && session.IsHost == true)
                 {
                     _connectedLast = false;
-                    _armed = false;
+                    _stage = Stage.Idle;
                     PumpHostBroadcast(plugin, session);
                     return;
                 }
@@ -118,6 +129,40 @@ namespace SilksongCoop.Mod.State
                     SilksongCoopPlugin.LogWarn($"[LateJoin] teleport tick error: {ex.Message}");
                 }
             }
+        }
+
+        /// <summary>
+        /// Consumes a plain chat line ("yes" / "no" and their short forms) while the guest is
+        /// being asked whether to move to the host. Returns true when the line was the answer
+        /// (so the chat does not broadcast it as a player message).
+        /// </summary>
+        internal static bool TryHandleChatInput(string? raw)
+        {
+            if (_stage != Stage.PromptPending) return false;
+
+            var answer = YesNoAnswerParser.Parse(raw);
+            if (answer == YesNoAnswer.None) return false;
+
+            var session = SilksongCoopPlugin.Instance?.SessionState;
+            if (session == null || session.IsConnected != true || session.IsHost == true) return false;
+            if (!session.RemotePeerId.HasValue) return false;
+
+            if (answer == YesNoAnswer.Yes)
+            {
+                _stage = Stage.Armed;
+                _armedAt = Time.unscaledTime;
+                _nextAttemptAt = 0f;
+                _nextSceneJumpAt = 0f;
+                SilksongCoopPlugin.LogInfo("[LateJoin] guest accepted the move to the host");
+                try { CoopChat.ShowSystem(Loc.T("Moving to the host...")); } catch { }
+            }
+            else
+            {
+                _stage = Stage.Done;
+                SilksongCoopPlugin.LogInfo("[LateJoin] guest declined the move to the host");
+                try { CoopChat.ShowSystem(Loc.T("Staying where you are")); } catch { }
+            }
+            return true;
         }
 
         /// <summary>Host: announces the current gameplay scene name (on change and as a keep-alive).</summary>
@@ -183,29 +228,30 @@ namespace SilksongCoop.Mod.State
             if (session.IsConnected != true || session.IsHost == true)
             {
                 _connectedLast = false;
-                _armed = false;
+                _stage = Stage.Idle;
                 return;
             }
 
             if (!_connectedLast)
             {
                 _connectedLast = true;
-                _armed = true;
-                _done = false;
+                _stage = Stage.Idle;
                 _armedAt = Time.unscaledTime;
                 _nextAttemptAt = 0f;
+                _lastPromptAt = -100f;
                 _hostScene = string.Empty;
                 _hostSceneAt = -100f;
+                _nextSceneJumpAt = 0f;
                 _sceneJumps = 0;
                 _jumpScene = string.Empty;
                 _fadeInPending = false;
             }
 
-            if (!_armed || _done) return;
+            if (_stage == Stage.Done) return;
 
-            if (Time.unscaledTime - _armedAt > GiveUpSeconds)
+            if (_stage == Stage.Armed && Time.unscaledTime - _armedAt > GiveUpSeconds)
             {
-                _armed = false;
+                _stage = Stage.Done;
                 SilksongCoopPlugin.LogInfo("[LateJoin] teleport to host gave up (timeout)");
                 return;
             }
@@ -251,16 +297,38 @@ namespace SilksongCoop.Mod.State
             if (IsOpeningScene(scene)) return;
             if (!hero.acceptingInput || hero.controlReqlinquished) return;
 
+            float now = Time.unscaledTime;
+
+            // Ask first: the guest decides in chat whether to move to the host.
+            if (_stage == Stage.Idle)
+            {
+                _stage = Stage.PromptPending;
+                _lastPromptAt = now;
+                SilksongCoopPlugin.LogInfo($"[LateJoin] asking guest whether to move to the host (room '{scene}')");
+                try { CoopChat.ShowSystem(Loc.T("Move to the host? Type yes or no in chat")); } catch { }
+                return;
+            }
+
+            if (_stage == Stage.PromptPending)
+            {
+                if (now - _lastPromptAt >= PromptReminderSeconds)
+                {
+                    _lastPromptAt = now;
+                    try { CoopChat.ShowSystem(Loc.T("Move to the host? Type yes or no in chat")); } catch { }
+                }
+                return;
+            }
+
+            // _stage == Stage.Armed: the guest answered yes — the move itself follows.
             // The host is in another room: go there with the game's own scene transition; the
             // placement next to the host happens on the next ticks once this room is shared.
-            float now = Time.unscaledTime;
             bool haveHostScene = !string.IsNullOrEmpty(_hostScene) && now - _hostSceneAt <= HostSceneFreshSeconds;
             if (haveHostScene && !string.Equals(_hostScene, scene, StringComparison.Ordinal))
             {
                 if (now < _nextSceneJumpAt) return;
                 if (_sceneJumps >= MaxSceneJumps)
                 {
-                    _armed = false;
+                    _stage = Stage.Done;
                     SilksongCoopPlugin.LogInfo($"[LateJoin] gave up moving to host room after {_sceneJumps} tries");
                     return;
                 }
@@ -289,8 +357,7 @@ namespace SilksongCoop.Mod.State
             if (dx * dx + dy * dy < 9f)
             {
                 // Already next to the host.
-                _done = true;
-                _armed = false;
+                _stage = Stage.Done;
                 return;
             }
 
@@ -306,8 +373,7 @@ namespace SilksongCoop.Mod.State
             catch { }
             try { GameManager.instance?.cameraCtrl?.PositionToHero(forceDirect: false); } catch { }
 
-            _done = true;
-            _armed = false;
+            _stage = Stage.Done;
             SilksongCoopPlugin.LogInfo($"[LateJoin] moved guest to host at ({safeX:F1}, {safeY:F1}) in {scene} (host at {hostX:F1}, {hostY:F1})");
             try { CoopChat.ShowSystem(Loc.T("Moved to the host")); } catch { }
         }

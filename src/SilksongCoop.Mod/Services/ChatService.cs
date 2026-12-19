@@ -516,6 +516,13 @@ namespace SilksongCoop.Mod.Services
                     return;
                 }
 
+                // A pending "move to the host?" question consumes a plain yes/no answer here
+                // instead of broadcasting it as a player chat line.
+                if (SilksongCoop.Mod.State.LateJoinTeleport.TryHandleChatInput(text))
+                {
+                    return;
+                }
+
                 if (!session.IsConnected)
                 {
                     CoopChat.ShowSystem(Loc.T("Not connected"));
