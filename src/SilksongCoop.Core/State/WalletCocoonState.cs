@@ -15,6 +15,9 @@ namespace SilksongCoop.Core.State
         public float Y;
         public int Amount;
         public byte Currency;
+        /// <summary>The death room tilemap size (HeroDeathSceneSize) for exact map markers; 0 when unknown.</summary>
+        public float SceneWidth;
+        public float SceneHeight;
     }
 
     /// <summary>
@@ -60,7 +63,7 @@ namespace SilksongCoop.Core.State
 
         /// <summary>Registers a cocoon; <paramref name="replaced"/> receives the owner's previous active cocoon.</summary>
         public bool ApplySpawn(ulong owner, Guid cocoonId, string scene, string markerGuid, float x, float y,
-            int amount, byte currency, out WalletCocoonEntry? replaced)
+            int amount, byte currency, out WalletCocoonEntry? replaced, float sceneWidth = 0f, float sceneHeight = 0f)
         {
             replaced = null;
             if (owner == 0 || cocoonId == Guid.Empty) return false;
@@ -86,11 +89,38 @@ namespace SilksongCoop.Core.State
                     X = x,
                     Y = y,
                     Amount = amount < 0 ? 0 : amount,
-                    Currency = currency
+                    Currency = currency,
+                    SceneWidth = IsValidSceneSize(sceneWidth) ? sceneWidth : 0f,
+                    SceneHeight = IsValidSceneSize(sceneHeight) ? sceneHeight : 0f
                 };
                 return true;
             }
         }
+
+        /// <summary>
+        /// Stores the death room's scene size for an active cocoon (from the additive
+        /// WalletCocoonExtra packet). Used by the map marker to scale the world position
+        /// within the room exactly like the game does for its own corpse marker.
+        /// </summary>
+        public bool ApplySceneSize(Guid cocoonId, float sceneWidth, float sceneHeight)
+        {
+            if (cocoonId == Guid.Empty) return false;
+            if (!IsValidSceneSize(sceneWidth) || !IsValidSceneSize(sceneHeight)) return false;
+            lock (_gate)
+            {
+                foreach (var entry in _byOwner.Values)
+                {
+                    if (entry.CocoonId != cocoonId) continue;
+                    entry.SceneWidth = sceneWidth;
+                    entry.SceneHeight = sceneHeight;
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        private static bool IsValidSceneSize(float value) =>
+            !float.IsNaN(value) && !float.IsInfinity(value) && value > 0f && value <= 100000f;
 
         /// <summary>
         /// Applies a break. Returns true only for the first break of a known active cocoon

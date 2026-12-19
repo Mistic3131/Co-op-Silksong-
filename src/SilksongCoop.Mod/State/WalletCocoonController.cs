@@ -7,6 +7,7 @@ using SilksongCoop.Core.State;
 using SilksongCoop.Mod.Coordinators;
 using SilksongCoop.Mod.Hooks;
 using SilksongCoop.Mod.Services;
+using SilksongCoop.Mod.UI;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -24,6 +25,12 @@ namespace SilksongCoop.Mod.State
     public static class WalletCocoonController
     {
         private const float VisualRefreshIntervalSeconds = 0.25f;
+
+        /// <summary>Tint of the local player's OWN cocoon (world replica and map markers).</summary>
+        internal static readonly Color OwnCocoonColor = new Color(1.00f, 0.84f, 0.35f, 1f); // warm gold
+
+        /// <summary>Tint of a PARTNER's cocoon (world replica and map markers), distinct from the own one.</summary>
+        internal static readonly Color FriendCocoonColor = new Color(0.55f, 0.70f, 1.00f, 1f); // cool blue
 
         /// <summary>Active cocoons known to this game (one per owner).</summary>
         private static readonly WalletCocoonState State = new WalletCocoonState();
@@ -48,7 +55,9 @@ namespace SilksongCoop.Mod.State
             try
             {
                 ExtendedPacketRouting.Register(PacketType.WalletCocoon, HandlePacket);
+                ExtendedPacketRouting.Register(PacketType.WalletCocoonExtra, HandleExtraPacket);
                 WalletCocoonHooks.Install();
+                MapCocoonMarker.EnsureExists();
                 SilksongCoopPlugin.LogInfo("[Economy] Shared wallet cocoon installed");
             }
             catch (Exception ex)
@@ -61,6 +70,10 @@ namespace SilksongCoop.Mod.State
         public static void Uninstall()
         {
             try { ExtendedPacketRouting.Unregister(PacketType.WalletCocoon); }
+            catch { }
+            try { ExtendedPacketRouting.Unregister(PacketType.WalletCocoonExtra); }
+            catch { }
+            try { MapCocoonMarker.DestroyExisting(); }
             catch { }
             try { WalletCocoonHooks.Uninstall(); }
             catch { }
@@ -156,8 +169,10 @@ namespace SilksongCoop.Mod.State
 
                 Guid cocoonId = Guid.NewGuid();
                 string marker = markerGuid ?? string.Empty;
+                Vector2 deathSceneSize = pd.HeroDeathSceneSize;
                 State.ApplySpawn(localOwner, cocoonId, scene, marker, deathX, deathY, amount,
-                    (byte)Core.Protocol.Packets.CurrencyType.Rosaries, out var replaced);
+                    (byte)Core.Protocol.Packets.CurrencyType.Rosaries, out var replaced,
+                    deathSceneSize.x, deathSceneSize.y);
                 if (replaced != null) RemoveVisual(replaced.CocoonId);
 
                 var entry = State.FindById(cocoonId);
@@ -166,6 +181,7 @@ namespace SilksongCoop.Mod.State
                     if (string.Equals(scene, CurrentSceneName(), StringComparison.Ordinal))
                         EnsureVisual(entry);
                     SendToAll(BuildPacket(WalletCocoonKind.Spawn, entry));
+                    SendExtraToAll(entry);
                 }
 
                 SilksongCoopPlugin.LogInfo(
@@ -393,6 +409,83 @@ namespace SilksongCoop.Mod.State
             };
         }
 
+        private static WalletCocoonExtraPacket? BuildExtraPacket(WalletCocoonEntry entry)
+        {
+            if (entry == null) return null;
+            if (entry.SceneWidth <= 0f || entry.SceneHeight <= 0f) return null;
+            return new WalletCocoonExtraPacket
+            {
+                Header = new PacketHeader(PacketType.WalletCocoonExtra, NetworkChannels.World, 0, NetworkClock.NowMs),
+                Owner = entry.Owner,
+                CocoonId = entry.CocoonId,
+                SceneWidth = entry.SceneWidth,
+                SceneHeight = entry.SceneHeight
+            };
+        }
+
+        private static void SendExtraToAll(WalletCocoonEntry entry)
+        {
+            var extra = BuildExtraPacket(entry);
+            if (!extra.HasValue) return;
+            var plugin = SilksongCoopPlugin.Instance;
+            var transport = plugin?.ActiveTransport;
+            if (plugin == null || transport == null || plugin.SessionState?.IsConnected != true) return;
+            if (!WalletCocoonExtraPacket.Validate(extra.Value)) return;
+            PacketSender.SendToAll(transport, extra.Value, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
+                WalletCocoonExtraPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
+        }
+
+        private static bool HandleExtraPacket(NetworkPeerId peer, PacketHeader header, ref PacketReader reader)
+        {
+            WalletCocoonExtraPacket packet;
+            try
+            {
+                packet = WalletCocoonExtraPacket.Deserialize(ref reader);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+
+            if (reader.Remaining != 0) return false;
+            if (!WalletCocoonExtraPacket.Validate(packet)) return false;
+
+            try
+            {
+                var plugin = SilksongCoopPlugin.Instance;
+                var session = plugin?.SessionState;
+                if (plugin == null || session?.IsConnected != true) return true;
+                if (!plugin.CanTrackCurrency) return true;
+                if (packet.Owner != peer.Value && !IsSessionOwner(session, packet.Owner)) return true;
+                if (State.ApplySceneSize(packet.CocoonId, packet.SceneWidth, packet.SceneHeight))
+                {
+                    SilksongCoopPlugin.LogInfo(
+                        $"[Economy] Cocoon scene size: {packet.SceneWidth:0}x{packet.SceneHeight:0} (owner peer {packet.Owner})");
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Economy] Wallet cocoon extra packet from {peer.Value} failed: {ex.Message}");
+            }
+            return true;
+        }
+
+        /// <summary>Snapshot of the active wallet cocoons (used by the map marker).</summary>
+        internal static WalletCocoonEntry[] SnapshotEntries() => State.Snapshot();
+
+        /// <summary>
+        /// World position of the cocoon in its room: the corpse marker the vanilla cocoon
+        /// follows (HeroCorpseMarkerFollow) when the marker resolves locally, otherwise the
+        /// death position the owner sent. Used both for the look-only replica and the map icon.
+        /// </summary>
+        internal static Vector3 ResolveCocoonWorldPosition(WalletCocoonEntry entry)
+        {
+            if (entry == null) return Vector3.zero;
+            var marker = ResolveMarker(entry);
+            if (marker != null) return marker.transform.position;
+            return new Vector3(entry.X, entry.Y, 0f);
+        }
+
         private static bool IsSessionOwner(CoopSessionState session, ulong owner)
         {
             if (owner == 0) return false;
@@ -429,14 +522,17 @@ namespace SilksongCoop.Mod.State
                     ? Convert.ToBase64String(pd.HeroCorpseMarkerGuid)
                     : string.Empty;
                 Vector2 pos = pd.HeroDeathScenePos;
+                Vector2 sceneSize = pd.HeroDeathSceneSize;
                 Guid cocoonId = Guid.NewGuid();
                 if (!State.ApplySpawn(localOwner, cocoonId, scene, marker, pos.x, pos.y, amount,
-                        (byte)Core.Protocol.Packets.CurrencyType.Rosaries, out _)) return;
+                        (byte)Core.Protocol.Packets.CurrencyType.Rosaries, out _,
+                        sceneSize.x, sceneSize.y)) return;
                 var entry = State.FindById(cocoonId);
                 if (entry == null) return;
                 SilksongCoopPlugin.LogInfo(
                     $"[Economy] Announcing existing local cocoon: {amount} rosaries in '{scene}'");
                 SendToAll(BuildPacket(WalletCocoonKind.Spawn, entry));
+                SendExtraToAll(entry);
                 if (string.Equals(scene, CurrentSceneName(), StringComparison.Ordinal))
                     EnsureVisual(entry);
             }
@@ -462,6 +558,14 @@ namespace SilksongCoop.Mod.State
             if (plugin == null) return;
             PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
                 WalletCocoonPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
+        }
+
+        private static void SendTo(INetworkTransport transport, NetworkPeerId peer, WalletCocoonExtraPacket packet)
+        {
+            var plugin = SilksongCoopPlugin.Instance;
+            if (plugin == null) return;
+            PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
+                WalletCocoonExtraPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
         }
 
         private static void SendActiveCocoonsToNewPeers(SilksongCoopPlugin plugin, CoopSessionState session)
@@ -490,6 +594,9 @@ namespace SilksongCoop.Mod.State
                 {
                     var packet = BuildPacket(WalletCocoonKind.Spawn, entry);
                     if (WalletCocoonPacket.Validate(packet)) SendTo(transport, peer, packet);
+                    var extra = BuildExtraPacket(entry);
+                    if (extra.HasValue && WalletCocoonExtraPacket.Validate(extra.Value))
+                        SendTo(transport, peer, extra.Value);
                 }
             }
 
@@ -511,6 +618,9 @@ namespace SilksongCoop.Mod.State
                 if (string.Equals(entry.Scene, scene, StringComparison.Ordinal)) EnsureVisual(entry);
                 else RemoveVisual(entry.CocoonId);
             }
+
+            // Own vanilla cocoon in this room: gold, so it differs from a partner's blue replica.
+            TintVanillaOwnCocoonInScene();
 
             if (Visuals.Count == 0) return;
             var remove = new List<Guid>();
@@ -559,8 +669,63 @@ namespace SilksongCoop.Mod.State
             marker.CocoonId = entry.CocoonId;
             cocoon.SetActive(true);
             PlaceAt(cocoon, entry);
+            ApplyCocoonTint(cocoon, entry.Owner == localOwner ? OwnCocoonColor : FriendCocoonColor);
             Visuals[entry.CocoonId] = cocoon;
             return true;
+        }
+
+        /// <summary>
+        /// Tints the cocoon's sprites so the own cocoon and a partner's cocoon always differ
+        /// in colour (gold vs blue-violet). Works for the look-only replica and for the
+        /// game's vanilla cocoon prefab alike (tk2d sprites and SpriteRenderers).
+        /// </summary>
+        internal static void ApplyCocoonTint(GameObject go, Color tint)
+        {
+            if (go == null) return;
+            try
+            {
+                var sprites = go.GetComponentsInChildren<tk2dBaseSprite>(true);
+                for (int i = 0; i < sprites.Length; i++)
+                {
+                    var sp = sprites[i];
+                    if (sp == null) continue;
+                    try
+                    {
+                        Color c = sp.color;
+                        sp.color = new Color(tint.r, tint.g, tint.b, c.a);
+                    }
+                    catch { }
+                }
+                var srs = go.GetComponentsInChildren<SpriteRenderer>(true);
+                for (int i = 0; i < srs.Length; i++)
+                {
+                    var sr = srs[i];
+                    if (sr == null) continue;
+                    Color c = sr.color;
+                    sr.color = new Color(tint.r, tint.g, tint.b, c.a);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Applies the own-cocoon tint to the game's vanilla cocoon prefab in the active scene.</summary>
+        private static void TintVanillaOwnCocoonInScene()
+        {
+            try
+            {
+                var scene = SceneManager.GetActiveScene();
+                if (!scene.IsValid() || !scene.isLoaded) return;
+                var roots = scene.GetRootGameObjects();
+                for (int i = 0; i < roots.Length; i++)
+                {
+                    var root = roots[i];
+                    if (root == null || string.IsNullOrEmpty(root.name)) continue;
+                    if (root.name.StartsWith("Hornet Cocoon Corpse", StringComparison.Ordinal) &&
+                        root.GetComponent<WalletCocoonVisual>() == null)
+                        ApplyCocoonTint(root, OwnCocoonColor);
+                }
+            }
+            catch { }
         }
 
         private static GameObject? ResolvePrefab()

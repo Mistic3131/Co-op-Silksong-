@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.26-beta (prerelease) | coopfix44 | 19.12 | wallet cocoons are fully distinguishable: own cocoon gold, partner's blue (world replica and map); cocoon markers on the room/quick map and wide zone map placed at the exact cocoon position even in a not-loaded room (scene size relayed via additive packet 0x6A WalletCocoonExtra); own vanilla corpse markers tinted gold |
 | 4.1.25-beta (prerelease) | coopfix43 | 19.12 | live-test fixes: room jump finishes the hero entry after the empty-gate transition (no stuck EXITING_SCENE: input, camera, FULL_DAMAGE/isInvincible and silk audio restored); revive-at-partner/bench reset FULL_DAMAGE, remove leftover death burst (HeroDeathSequence), invulnerability watchdogs; cocoon replica stripped like RebindLook and placed at marker.transform (position/rotation) |
 | 4.1.24-beta (prerelease) | coopfix42 | 19.12 | wallet cocoons: catch-up Spawn accepted from any peer when the Owner is in the session, existing local cocoon adopted+announced on connect, catch-up waits for currency sharing, Spawn validated before send, break announced for the "Return Cocoon" item too (no ghost replica / no double credit); PoolAfterDeath never negative |
 | 4.1.23-beta (prerelease) | coopfix41 | 19.12 | code-review fixes: teleport prompt timeout also in the same-frame answer + expired prompt notice ("Time is up..."), "no" cancels an armed move, fade-in restored even after cancel/timeout, all give-up paths report in chat, stale HostScene packets ignored; silk gain clamp fixed; shop enum-int reads + item-name consistency; Bonetown story-skip guard; rescue/boss state cleared on session reset; parser tolerates trailing punctuation |
@@ -47,6 +48,41 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.26-beta / coopfix44 (19.12.2026, beta prerelease)
+
+Wallet-cocoon visibility pass (follow-up to 4.1.24/4.1.25): how cocoons look for every
+player, and where they are on the map. Protocol v15, additive packet `0x6A`
+`WalletCocoonExtra` (old peers simply ignore it).
+Build 0 warnings / 0 errors, xUnit 2608/2608, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.26-beta.
+
+Colours (own vs partner):
+- Own cocoon is warm gold `OwnCocoonColor` (1.00, 0.84, 0.35), a partner's cocoon is cool
+  blue `FriendCocoonColor` (0.55, 0.70, 1.00). The colour is applied to the look-only replica
+  and to the game's own cocoon prefab in the room (`ApplyCocoonTint`, tk2d sprites and
+  SpriteRenderers), so two cocoons in one room are told apart at a glance.
+
+Map markers (`UI/MapCocoonMarker`, own `MonoBehaviour`; `MapPartnerMarker` untouched):
+- Partner cocoons get a marker on the room / quick map (`GameMap`) and on the wide zone
+  map (`InventoryWideMap`): clones of the map compass icon tinted blue, shown only when
+  the map is open, the room is visible and the point is inside the viewport.
+- Own cocoon: the game already draws its corpse markers (`GameMap.shadeMarker`,
+  `InventoryWideMap.corpseIcon`); the mod tints them gold while the local cocoon exists
+  and restores the original colours when it is gone or the map closes.
+- Exact position in a room that is not loaded locally: the owner sends the death room's
+  tilemap size (`PlayerData.HeroDeathSceneSize`) in `WalletCocoonExtra` (owner, cocoon id,
+  scene width/height), stored on the cocoon entry (`WalletCocoonState.ApplySceneSize`).
+  In the local room `GameMap.GetMapPosition` is used with the live room object; in another
+  room `GetSceneInfo` / the room index + scene size reproduce the vanilla
+  `GameMap.GetCorpsePosition` maths. On the wide map the world point is resolved through
+  the room's bounds (`GetPositionLocalBounds` / `GetClosestNodePosLocalBounds`).
+- Marker sprites are forced visible (fade groups) and follow the map's sorting layer.
+
+Core: `PacketType.WalletCocoonExtra = 0x6A`, `PacketHeader` extended-type list,
+`WalletCocoonState` keeps `SceneWidth/SceneHeight` per entry (validated 0 < size <= 100000).
+Tests: `WalletCocoonExtraAndMapTests` (packet round-trip/validation, state scene size,
+source guards for the marker and colours).
 
 ## 4.1.25-beta / coopfix43 (19.12.2026, beta prerelease)
 
