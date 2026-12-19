@@ -153,6 +153,22 @@ namespace SilksongCoop.Tests
             Assert.Contains("return;", chat);
         }
 
+        [Fact]
+        public void TeleportPrompt_CancelsAfterThreeMinutesWithoutAnswer()
+        {
+            string file = ReadRepoFile("src/SilksongCoop.Mod/State/LateJoinTeleport.cs");
+            Assert.Contains("private const float PromptTimeoutSeconds = 180f;", file);
+            Assert.Contains("private static float _promptStartedAt = -100f;", file);
+            Assert.Contains("_promptStartedAt = now;", file);
+            Assert.Contains("if (_stage == Stage.PromptPending && Time.unscaledTime - _promptStartedAt >= PromptTimeoutSeconds)", file);
+            Assert.Contains("no answer in 3 minutes — move to host cancelled", file);
+            Assert.Contains("Loc.T(\"No answer — move to the host cancelled\")", file);
+            // A late answer after the timeout cannot arm the move: answers are only accepted
+            // while the prompt is still pending, and Done is final for this connection.
+            Assert.Contains("if (_stage != Stage.PromptPending) return false;", file);
+            Assert.Contains("if (_stage == Stage.Done) return;", file);
+        }
+
         private static string ReadRepoFile(string relativePath)
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);

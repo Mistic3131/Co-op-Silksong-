@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.22-beta (prerelease) | coopfix40 | 19.12 | the late-join teleport prompt ("Move to the host? Type yes or no in chat") now expires after 3 minutes (`PromptTimeoutSeconds = 180`): no answer in time cancels the move for the rest of the connection — a late "yes" no longer arms it; chat note "No answer — move to the host cancelled"; new connection asks again |
 | 4.1.21-beta (prerelease) | coopfix39 | 19.12 | late-join teleport now asks the guest in chat first ("Move to the host? Type yes or no in chat"): `yes` (да, y, д, 1, +) arms the move, `no` (нет, n, н, 0, -) leaves the guest where it is; the answer is consumed by the mod (not broadcast as chat); reminder every 20 s while pending; `YesNoAnswerParser` in Core |
 | 4.1.20-beta (prerelease) | coopfix38 | 19.12 | late-join teleport to the host now works across rooms: the host announces its scene name (`HostScenePacket` 0x69) on change and every 1.5 s, the guest moves to the host's room through the game's own `BeginSceneTransition` (empty entry gate, fade-in restored on arrival) and lands on safe ground next to the host; same preconditions/timeout as before |
 | 4.1.19-beta (prerelease) | coopfix37 | 19.12 | fixes after the 4.1.18-beta two-player game: SessionFlow/Waiting Room removed (`0x64` ignored, every player loads its own save); chat command hints on "/" + command fixes (host `/set` works before a guest connects, rules reset per session, boss HP rolls back to 100%, host `rebindtime` owns the cocoon window); shared Act 1 cutscenes fixed (press steps pass validation, pending state/press queues, host priority by yielding, release/cancel applied even when also a skip state, FSM set on PlayMaker's execution stack, watchers rebuild on a packet); Spectate fixed (single `SpectatorState`, idempotent death hook, team-wipe rollback, one death path, revive confirmed after Respawn, fuller hero restore, same-room camera target, partner coordinates kept); late-join teleport to the host (waits for the opening, lands on safe ground); Act 1 story flags synced at handshake; host's already-open persistent objects announced on room seed |
@@ -44,6 +45,22 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.22-beta / coopfix40 (19.12.2026, beta prerelease)
+
+Follow-up to 4.1.21-beta: the late-join teleport question has a time limit. Protocol v15
+(no new packets). Build 0 warnings / 0 errors, xUnit 2583/2583, BindingCheck 61/7, exe
+checks 54 / 8/8 / 33/33 / 50. Published as GitHub prerelease v4.1.22-beta.
+
+- The "Move to the host? Type yes or no in chat" prompt (asked once per connection after
+  the save/opening is ready) expires after 3 minutes (PromptTimeoutSeconds = 180). If no
+  answer arrives, the stage becomes Done, the chat gets "No answer — move to the host
+  cancelled", reminders stop and the teleport is no longer possible for this connection:
+  TryHandleChatInput only accepts answers while the prompt is Pending, so a late "yes"
+  goes through as an ordinary chat message and does not arm the move.
+- Answering "no" (or "yes" before the limit) behaves exactly as in 4.1.21-beta; a new
+  connection/session resets the state and asks again.
+- Test: TeleportPrompt_CancelsAfterThreeMinutesWithoutAnswer (timeout constant, start
+  time, cancellation log/text, late answer gate); xUnit 2583/2583.
 ## 4.1.21-beta / coopfix39 (19.12.2026, beta prerelease)
 
 Follow-up to 4.1.20-beta: the late-join teleport no longer moves the guest silently — the

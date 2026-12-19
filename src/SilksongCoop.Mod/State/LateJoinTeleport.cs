@@ -39,6 +39,7 @@ namespace SilksongCoop.Mod.State
         private const float HostSceneFreshSeconds = 4f;
         private const float HostSceneSendInterval = 1.5f;
         private const float PromptReminderSeconds = 20f;
+        private const float PromptTimeoutSeconds = 180f;
         private const int MaxSceneJumps = 8;
 
         private static bool _installed;
@@ -47,6 +48,7 @@ namespace SilksongCoop.Mod.State
         private static float _armedAt;
         private static float _nextAttemptAt;
         private static float _lastPromptAt = -100f;
+        private static float _promptStartedAt = -100f;
         private static float _lastLogAt = -10f;
 
         // Guest: where the host is right now (from HostScenePacket).
@@ -93,6 +95,7 @@ namespace SilksongCoop.Mod.State
             _stage = Stage.Idle;
             _nextAttemptAt = 0f;
             _lastPromptAt = -100f;
+            _promptStartedAt = -100f;
             _hostScene = string.Empty;
             _hostSceneAt = -100f;
             _nextSceneJumpAt = 0f;
@@ -239,6 +242,7 @@ namespace SilksongCoop.Mod.State
                 _armedAt = Time.unscaledTime;
                 _nextAttemptAt = 0f;
                 _lastPromptAt = -100f;
+                _promptStartedAt = -100f;
                 _hostScene = string.Empty;
                 _hostSceneAt = -100f;
                 _nextSceneJumpAt = 0f;
@@ -253,6 +257,16 @@ namespace SilksongCoop.Mod.State
             {
                 _stage = Stage.Done;
                 SilksongCoopPlugin.LogInfo("[LateJoin] teleport to host gave up (timeout)");
+                return;
+            }
+
+            // No answer in three minutes: the move is cancelled for good — a late "yes" no
+            // longer arms it (TryHandleChatInput only accepts answers while PromptPending).
+            if (_stage == Stage.PromptPending && Time.unscaledTime - _promptStartedAt >= PromptTimeoutSeconds)
+            {
+                _stage = Stage.Done;
+                SilksongCoopPlugin.LogInfo("[LateJoin] no answer in 3 minutes — move to host cancelled");
+                try { CoopChat.ShowSystem(Loc.T("No answer — move to the host cancelled")); } catch { }
                 return;
             }
 
@@ -304,6 +318,7 @@ namespace SilksongCoop.Mod.State
             {
                 _stage = Stage.PromptPending;
                 _lastPromptAt = now;
+                _promptStartedAt = now;
                 SilksongCoopPlugin.LogInfo($"[LateJoin] asking guest whether to move to the host (room '{scene}')");
                 try { CoopChat.ShowSystem(Loc.T("Move to the host? Type yes or no in chat")); } catch { }
                 return;

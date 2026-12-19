@@ -314,4 +314,5 @@
   <text key="Move to the host? Type yes or no in chat">Переместиться к хосту? Напишите в чат: да или нет</text>
   <text key="Moving to the host...">Переносим к хосту...</text>
   <text key="Staying where you are">Остаёмся на месте</text>
+  <text key="No answer — move to the host cancelled">Ответа нет — перенос к хосту отменён</text>
 </translations>
