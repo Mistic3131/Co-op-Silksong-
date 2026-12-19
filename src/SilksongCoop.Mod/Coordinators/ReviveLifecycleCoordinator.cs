@@ -33,6 +33,7 @@ namespace SilksongCoop.Mod.Coordinators
         private readonly SpectatorState _spectator = new SpectatorState();
         private bool _reviveInvulnerabilityActive;
         private float _reviveInvulnerabilityDeadline = -1f;
+        private float _nextDeathEffectSweepAt;
         private int _teamWipeInProgress;
         private bool _insidePlayerDeadHook;
         private bool _spectatorCameraFollow = true;
@@ -106,6 +107,7 @@ namespace SilksongCoop.Mod.Coordinators
         public void Update()
         {
             TickReviveInvulnerabilityWatchdog();
+            TickStaleDeathEffects();
             try
             {
                 var session = _sessionService.SessionState;
@@ -747,6 +749,26 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] revive invulnerability watchdog error: {ex.Message}");
             }
+        }
+
+        /// <summary>
+        /// Checks twice a second: while the local hero is alive (not dead, not spectating, not
+        /// downed), any HeroDeathSequence left in the scene is a frozen death burst — an
+        /// in-room revive or a suppressed death never reloads the room — and is removed.
+        /// </summary>
+        private void TickStaleDeathEffects()
+        {
+            if (Time.unscaledTime < _nextDeathEffectSweepAt) return;
+            _nextDeathEffectSweepAt = Time.unscaledTime + 0.5f;
+            try
+            {
+                var hero = HeroController.SilentInstance;
+                if (hero == null || hero.gameObject == null || hero.cState == null || hero.cState.dead) return;
+                if (_spectator.IsActive) return;
+                if (_deathCoordinator != null && _deathCoordinator.CurrentState != DeathState.Alive) return;
+                DestroyLeftoverDeathEffects();
+            }
+            catch { }
         }
 
         /// <summary>

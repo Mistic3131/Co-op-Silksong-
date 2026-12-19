@@ -18,7 +18,8 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
-| 4.1.26-beta (prerelease) | coopfix44 | 19.12 | wallet cocoons are fully distinguishable: own cocoon gold, partner's blue (world replica and map); cocoon markers on the room/quick map and wide zone map placed at the exact cocoon position even in a not-loaded room (scene size relayed via additive packet 0x6A WalletCocoonExtra); own vanilla corpse markers tinted gold |
+| 4.1.27-beta (prerelease) | coopfix45 | 19.12 | rollback of the 4.1.26 cocoon map markers / tint / 0x6A packet (they overlapped the partner map icon and showed wrong positions); frozen "death slash" fixed: the Rebind cocoon look no longer falls back to HeroController.heroDeathPrefab, a partner's Rebind cocoon is dropped on Expired/timeout, and leftover HeroDeathSequence bursts are swept twice a second while the hero is alive; rejected packets are now logged with their type and peer |
+| 4.1.26-beta (prerelease) | coopfix44 | 19.12 | wallet cocoons are fully distinguishable: own cocoon gold, partner's blue (world replica and map); cocoon markers on the room/quick map and wide zone map placed at the exact cocoon position even in a not-loaded room (scene size relayed via additive packet 0x6A WalletCocoonExtra); own vanilla corpse markers tinted gold **— rolled back in 4.1.27** |
 | 4.1.25-beta (prerelease) | coopfix43 | 19.12 | live-test fixes: room jump finishes the hero entry after the empty-gate transition (no stuck EXITING_SCENE: input, camera, FULL_DAMAGE/isInvincible and silk audio restored); revive-at-partner/bench reset FULL_DAMAGE, remove leftover death burst (HeroDeathSequence), invulnerability watchdogs; cocoon replica stripped like RebindLook and placed at marker.transform (position/rotation) |
 | 4.1.24-beta (prerelease) | coopfix42 | 19.12 | wallet cocoons: catch-up Spawn accepted from any peer when the Owner is in the session, existing local cocoon adopted+announced on connect, catch-up waits for currency sharing, Spawn validated before send, break announced for the "Return Cocoon" item too (no ghost replica / no double credit); PoolAfterDeath never negative |
 | 4.1.23-beta (prerelease) | coopfix41 | 19.12 | code-review fixes: teleport prompt timeout also in the same-frame answer + expired prompt notice ("Time is up..."), "no" cancels an armed move, fade-in restored even after cancel/timeout, all give-up paths report in chat, stale HostScene packets ignored; silk gain clamp fixed; shop enum-int reads + item-name consistency; Bonetown story-skip guard; rescue/boss state cleared on session reset; parser tolerates trailing punctuation |
@@ -49,7 +50,47 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.27-beta / coopfix45 (19.12.2026, beta prerelease)
+
+Fixes after the 4.1.26 live test. Protocol v15; the 4.1.26 additive packet `0x6A` and the
+map/tint changes are removed (back to the 4.1.25 tree).
+Build 0 warnings / 0 errors, xUnit 2608/2608, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.27-beta.
+
+Rollback of 4.1.26 cocoon map markers and colours:
+- Removed `UI/MapCocoonMarker.cs`, the `WalletCocoonExtra` packet (0x6A), the scene-size
+  fields on `WalletCocoonState` and the gold/blue tint in `WalletCocoonController`. The
+  cloned compass (Hornet-head) icons covered the partner's map icon, were taken for the
+  partner marker and were misplaced on the wide map; `MapPartnerMarker` is back to its
+  4.1.25 behaviour (partner icons only, no cocoon marker on the map).
+
+Frozen white/yellow "death slash" (4.1.26 photo report):
+- `RebindLook.CopyCocoon` no longer falls back to `HeroController.heroDeathPrefab`: that
+  prefab is the death-slash burst, not a cocoon. It was copied as a "cocoon" for a downed
+  partner and stayed frozen where the partner went down (the guest's view in Bone_East_14).
+  The corpse prefab is now looked up through every loaded `CustomSceneManager`; without it
+  the procedural cocoon disc is drawn.
+- A partner's Rebind cocoon is now also dropped when its window is over: the guest handles
+  `RebindCocoonKind.Expired` news (previously only host-side packets were applied, so an
+  expired cocoon could stay), `ApplyNewsLocally` handles `Expired` news, and
+  `TickRemoteCocoons` forgets a remote cocoon whose window passed by 10 s away from a
+  pending rescue (`RebindRooms.IsRescueUnderWay`).
+- `ReviveLifecycleCoordinator.TickStaleDeathEffects` (twice a second in `Update`) removes
+  any `HeroDeathSequence` left in the room while the local hero is alive (not dead, not
+  spectating, not downed) — covers in-place revives, suppressed deaths and late leftovers.
+
+Diagnostics:
+- `IncomingPacketRouter` logs the first three rejected packets of each type as
+  `[IncomingPacketRouter] rejected packet 0xNN (Type) from peer N len=…`, so the
+  diagnostics "Rejected" counter can be traced to a packet type and peer.
+
+Tests: `RebindCocoonTests` +6 (IsRescueUnderWay, Expired handling, no death-prefab fallback,
+rollback guards, death-slash sweep, rejected-packet logging).
+
 ## 4.1.26-beta / coopfix44 (19.12.2026, beta prerelease)
+
+> Rolled back in 4.1.27-beta: the map markers, the colours and the 0x6A packet described
+> below were removed after the live test (see 4.1.27).
 
 Wallet-cocoon visibility pass (follow-up to 4.1.24/4.1.25): how cocoons look for every
 player, and where they are on the map. Protocol v15, additive packet `0x6A`

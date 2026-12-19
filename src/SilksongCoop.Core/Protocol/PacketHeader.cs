@@ -98,7 +98,6 @@ namespace SilksongCoop.Core.Protocol
             PacketType.CutsceneRide => true,
             PacketType.HostRules => true,
             PacketType.HostScene => true,
-            PacketType.WalletCocoonExtra => true,
             _ => false
         };
 

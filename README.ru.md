@@ -19,9 +19,9 @@
 | --- | --- |
 | Оригинальный мод | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — автор **Nirok85** и участники, MIT |
 | База форка | исходники upstream **4.0.4-beta**, протокол **v15** |
-| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.26-beta` / `coopfix44` (19.12.2026, бета-пререлиз) |
+| Собственная работа с | **16.12.2026** — `4.0.4-beta-coopfix` → `4.1.27-beta` / `coopfix45` (19.12.2026, бета-пререлиз) |
 | Лицензия | MIT — копирайт оригинала сохранён, добавлены строки о модификациях форка (см. [LICENSE](LICENSE)) |
-| Аддитивные пакеты протокола | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules, `0x69` HostScene, `0x6A` WalletCocoonExtra (0x5F CoopSignal удалён; протокол остаётся v15) |
+| Аддитивные пакеты протокола | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules, `0x69` HostScene (0x5F CoopSignal удалён; протокол остаётся v15) |
 
 ## Что форк добавляет к upstream 4.0.4-beta
 
@@ -62,18 +62,18 @@
 
 ## Статус
 
-- Версия **4.1.26 / coopfix44**, протокол **v15**, версия игры для привязок: **1.1.33404**.
+- Версия **4.1.27 / coopfix45**, протокол **v15**, версия игры для привязок: **1.1.33404**.
 - Локальные проверки этого дерева: сборка Release 0 предупреждений / 0 ошибок, xUnit
   **2608/2608**, BindingCheck **61 метод / 7 полей**, exe-проверки 54 / 8/8 / 33/33 / 50.
-- 4.1.26-beta добавляет маркеры коконов на карте и цвета (свой — золотой, напарника — синий)
-  поверх 4.1.25-beta — сборки с правками после живого теста игры вдвоём на 4.1.17 / 4.1.18-beta
-  (4.1.19-beta + телепорт к хосту из другой комнаты + подтверждение в чате yes/no с лимитом
-  3 минуты + правки ревью + правки коконов-кошельков + правки после живого теста): вырезан «старт по команде
-  хоста» (каждый сам грузит свой сейв), подсказки команд чата при «/» и правки команд, починка
-  общих катсцен Act 1, починка Spectate, телепорт к хосту при позднем заходе, сюжетные флаги Act 1
-  в handshake и уже открытые объекты хоста при входе в комнату. Живая игра на дереве 4.1.26 ещё
-  впереди — последний публичный релиз пока 4.1.17.
-- Бета-пререлиз: [v4.1.26-beta (coopfix44)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.26-beta);
+- 4.1.27-beta откатывает маркеры коконов на карте, цвета и пакет `0x6A` из 4.1.26 (карта
+  снова как в 4.1.25) и чинит застывший «слэш» смерти (Rebind-кокон больше не копируется с
+  `heroDeathPrefab`, истёкшие чужие Rebind-коконы убираются, остатки death burst сметаются,
+  пока герой жив); включает 4.1.25-beta — сборку с правками после живого теста игры вдвоём
+  на 4.1.17 / 4.1.18-beta (4.1.19-beta + телепорт к хосту из другой комнаты + подтверждение
+  в чате yes/no с лимитом 3 минуты + правки ревью + правки коконов-кошельков + правки после
+  живого теста). Живая игра на дереве 4.1.27 ещё впереди — последний публичный релиз пока 4.1.17.
+- Бета-пререлиз: [v4.1.27-beta (coopfix45)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.27-beta);
+  прошлая бета: [v4.1.26-beta (coopfix44)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.26-beta);
   прошлая бета: [v4.1.25-beta (coopfix43)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.25-beta);
   прошлая бета: [v4.1.24-beta (coopfix42)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.24-beta);
   прошлая бета: [v4.1.23-beta (coopfix41)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.23-beta);

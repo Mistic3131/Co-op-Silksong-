@@ -185,7 +185,10 @@ namespace SilksongCoop.Mod.Coordinators
                 if (gm == null) return null;
                 var sm = gm.GetSceneManagerComponent();
                 var prefab = sm != null ? sm.heroCorpsePrefab : null;
-                if (prefab == null) prefab = HeroController.SilentInstance != null ? HeroController.SilentInstance.heroDeathPrefab : null;
+                if (prefab == null) prefab = ResolveCorpsePrefab();
+                // Never fall back to HeroController.heroDeathPrefab: that is the white/yellow
+                // death-slash burst, not a cocoon. Without a corpse prefab the procedural
+                // cocoon (FallbackCocoon) is drawn instead.
                 if (prefab == null) return null;
 
                 var holder = new GameObject("Rebind Holder");
@@ -221,6 +224,27 @@ namespace SilksongCoop.Mod.Coordinators
         private static bool Kept(Component c) =>
             c is Transform or MeshFilter or tk2dBaseSprite or tk2dSpriteAnimator or Animator ||
             (c is Renderer && c.GetType().Name != "ParticleSystemRenderer");
+
+        /// <summary>
+        /// The game's hero-corpse (cocoon) prefab from any loaded CustomSceneManager. The current
+        /// scene's manager may not expose it yet right after a scene transition, and looking at
+        /// every manager keeps the cocoon a cocoon instead of anything else.
+        /// </summary>
+        private static GameObject? ResolveCorpsePrefab()
+        {
+            try
+            {
+                var managers = UnityEngine.Object.FindObjectsByType<CustomSceneManager>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < managers.Length; i++)
+                {
+                    if (managers[i] != null && managers[i].heroCorpsePrefab != null)
+                        return managers[i].heroCorpsePrefab;
+                }
+            }
+            catch { }
+            return null;
+        }
 
         /// <summary>A procedural cocoon (pale violet disc with a dark rim) when no corpse prefab can be copied.</summary>
         private static GameObject? FallbackCocoon()

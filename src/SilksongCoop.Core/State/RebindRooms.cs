@@ -146,6 +146,13 @@ namespace SilksongCoop.Core.State
             lock (_lock) return Unpend(target, rescuer);
         }
 
+        /// <summary>Whether a friend's Bind is under way at this downed player's cocoon.</summary>
+        public bool IsRescueUnderWay(ulong target)
+        {
+            lock (_lock)
+                return _downed.TryGetValue(target, out var down) && down.Rescuer != null;
+        }
+
         /// <summary>A downed player's window ran out or they let go: the down ends, unless a Bind is under way.</summary>
         public List<RebindNews> Expired(ulong target)
         {

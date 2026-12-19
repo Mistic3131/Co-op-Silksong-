@@ -336,6 +336,104 @@ namespace SilksongCoop.Tests.State
         }
 
         [Fact]
+        public void IsRescueUnderWay_tracks_a_begun_bind_without_changing_the_outcome()
+        {
+            var rooms = Downed();
+            Assert.False(rooms.IsRescueUnderWay(1));
+            rooms.Begun(2, 1);
+            Assert.True(rooms.IsRescueUnderWay(1));
+            Assert.Empty(rooms.Expired(1));
+            // A repeated Down must not drop the pending rescue.
+            rooms.Down(1, "R", new ulong[] { 2 });
+            Assert.True(rooms.IsRescueUnderWay(1));
+            Assert.Equal(new[] { new RebindNews(RebindCocoonKind.Freed, 1, "R", 3) }, rooms.Done(2, 1, 3));
+            Assert.False(rooms.IsRescueUnderWay(1));
+        }
+
+        [Fact]
+        public void Expired_news_for_a_remote_player_is_handled_by_the_guest()
+        {
+            // Regression guard (4.1.27): the guest must drop a partner's cocoon on Expired —
+            // without it the Rebind cocoon stayed in the room and later on the map forever.
+            string c = ReadRepoFile("src/SilksongCoop.Mod/Coordinators/RebindCoordinator.cs");
+            Assert.Contains("if (kind == RebindCocoonKind.Expired)", c);
+            Assert.Contains("if (expiredId != LocalId()) ForgetRemote(expiredId);", c);
+            Assert.Contains("if (item.Kind == RebindCocoonKind.Expired)", c);
+            Assert.Contains("if (item.Player != LocalId()) ForgetRemote(item.Player);", c);
+            Assert.Contains("now - cocoon.SinceLocal > cocoon.WindowSeconds + 10.0", c);
+            Assert.Contains("_rescuing != id && !_rooms.IsRescueUnderWay(id)", c);
+        }
+
+        [Fact]
+        public void Rebind_look_never_copies_the_death_slash_as_a_cocoon()
+        {
+            // Regression guard (4.1.27): CopyCocoon used to fall back to HeroController.heroDeathPrefab
+            // (the white/yellow death-slash burst). The frozen slash seen in game came from there
+            // (or from retained slash objects); the look must use the corpse prefab or the
+            // procedural cocoon only.
+            string look = ReadRepoFile("src/SilksongCoop.Mod/Coordinators/RebindLook.cs");
+            int start = look.IndexOf("private static GameObject? CopyCocoon()", StringComparison.Ordinal);
+            int end = look.IndexOf("private static bool Kept(Component c)", start, StringComparison.Ordinal);
+            Assert.True(start > 0 && end > start);
+            string copy = look.Substring(start, end - start);
+            Assert.DoesNotContain("HeroController.SilentInstance.heroDeathPrefab", copy);
+            Assert.Contains("ResolveCorpsePrefab()", copy);
+            Assert.Contains("FallbackCocoon", look);
+        }
+
+        [Fact]
+        public void Wallet_cocoon_does_not_tint_or_touch_the_own_cocoon_and_no_map_marker()
+        {
+            // 4.1.27 rolls back the 4.1.26 map markers / colour tint that broke the partner map icon.
+            string c = ReadRepoFile("src/SilksongCoop.Mod/State/WalletCocoonController.cs");
+            Assert.DoesNotContain("MapCocoonMarker", c);
+            Assert.DoesNotContain("WalletCocoonExtra", c);
+            Assert.DoesNotContain("OwnCocoonColor", c);
+            string core = ReadRepoFile("src/SilksongCoop.Core/Protocol/PacketType.cs");
+            Assert.DoesNotContain("WalletCocoonExtra", core);
+        }
+
+        [Fact]
+        public void Active_death_slash_is_swept_while_the_hero_is_alive()
+        {
+            // Regression guard (4.1.27): the frozen death burst is removed twice a second while
+            // the hero is alive again, not only at the revive moment (the slash can appear later,
+            // e.g. after a reconnect / suppressed death).
+            string r = ReadRepoFile("src/SilksongCoop.Mod/Coordinators/ReviveLifecycleCoordinator.cs");
+            Assert.Contains("TickStaleDeathEffects();", r);
+            Assert.Contains("private void TickStaleDeathEffects()", r);
+            Assert.Contains("if (_spectator.IsActive) return;", r);
+            Assert.Contains("_deathCoordinator.CurrentState != DeathState.Alive", r);
+            Assert.Contains("DestroyLeftoverDeathEffects();", r);
+            Assert.Contains("_nextDeathEffectSweepAt = Time.unscaledTime + 0.5f;", r);
+        }
+
+        [Fact]
+        public void Router_logs_which_packet_was_rejected()
+        {
+            string r = ReadRepoFile("src/SilksongCoop.Mod/Coordinators/IncomingPacketRouter.cs");
+            Assert.Contains("private static void LogRejectedPacket(NetworkPeerId peer, ReadOnlySpan<byte> span)", r);
+            Assert.Contains("rejected packet 0x", r);
+            Assert.Contains("if ((_diagnosticsProvider()?.RejectedPackets ?? 0) > rejectedBefore)", r);
+        }
+
+        private static string ReadRepoFile(string relativePath)
+        {
+            var directory = new System.IO.DirectoryInfo(AppContext.BaseDirectory);
+            while (directory != null)
+            {
+                if (System.IO.File.Exists(System.IO.Path.Combine(directory.FullName, "SilksongCoop.sln")))
+                {
+                    string fullPath = System.IO.Path.Combine(directory.FullName, relativePath.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    Assert.True(System.IO.File.Exists(fullPath), $"Expected file at {fullPath}");
+                    return System.IO.File.ReadAllText(fullPath);
+                }
+                directory = directory.Parent;
+            }
+            throw new InvalidOperationException("Could not find repository root.");
+        }
+
+        [Fact]
         public void Expired_waits_for_a_begun_bind()
         {
             var rooms = Downed();

@@ -748,6 +748,15 @@ namespace SilksongCoop.Mod.Coordinators
             foreach (var id in keys)
             {
                 if (!_remoteCocoons.TryGetValue(id, out var cocoon)) continue;
+                // Safety net: a downed partner's window has long run out and no rescue is under
+                // way — the cocoon must not stay on our screen frozen (the Ended news may have
+                // been missed, e.g. a lost event after a scene change).
+                if (cocoon.WindowSeconds > 0f && now - cocoon.SinceLocal > cocoon.WindowSeconds + 10.0 &&
+                    _rescuing != id && !_rooms.IsRescueUnderWay(id))
+                {
+                    ForgetRemote(id);
+                    continue;
+                }
                 bool show = cocoon.SceneHash == localHash;
                 if (show && !cocoon.Visible)
                 {
@@ -848,6 +857,15 @@ namespace SilksongCoop.Mod.Coordinators
                     freed: kind != RebindCocoonKind.Ended, heal: 0);
                 if (kind != RebindCocoonKind.Ended) _freedAt[targetId] = Time.unscaledTimeAsDouble;
                 ForgetRemote(targetId);
+                return;
+            }
+
+            if (kind == RebindCocoonKind.Expired)
+            {
+                // A downed player's window ran out (they let go, the friend left, or they were
+                // not rescued in time): their cocoon on our screen must go too.
+                ulong expiredId = packet.PlayerId != 0 ? packet.PlayerId : senderId;
+                if (expiredId != LocalId()) ForgetRemote(expiredId);
                 return;
             }
 
@@ -974,6 +992,12 @@ namespace SilksongCoop.Mod.Coordinators
                     freed: item.Kind == RebindCocoonKind.Freed, heal: item.Heal);
                 if (item.Kind == RebindCocoonKind.Freed) _freedAt[item.Player] = Time.unscaledTimeAsDouble;
                 ForgetRemote(item.Player);
+                return;
+            }
+
+            if (item.Kind == RebindCocoonKind.Expired)
+            {
+                if (item.Player != LocalId()) ForgetRemote(item.Player);
                 return;
             }
 

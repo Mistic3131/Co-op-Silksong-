@@ -73,8 +73,6 @@ namespace SilksongCoop.Core.Protocol
         /// <summary>Host rules changed in chat: /set bosshp, bosshpfixed, bosswait, rebind*.</summary>
         HostRules           = 0x68,
         /// <summary>The host's current gameplay scene name (late-join teleport to the host's room).</summary>
-        HostScene           = 0x69,
-        /// <summary>Scene size (tilemap width/height) of a shared wallet cocoon's room for exact map markers.</summary>
-        WalletCocoonExtra   = 0x6A
+        HostScene           = 0x69
     }
 }

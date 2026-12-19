@@ -90,6 +90,7 @@ namespace SilksongCoop.Mod.Coordinators
             _remoteScenes.Clear();
             _deferredGamePackets.Clear();
             _deferredBytes = 0;
+            _rejectedLogCounts.Clear();
         }
 
         public void ClearPeer(NetworkPeerId peer)
@@ -162,6 +163,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void ProcessPacket(NetworkPeerId peer, ReadOnlySpan<byte> span)
         {
+            long rejectedBefore = _diagnosticsProvider()?.RejectedPackets ?? 0;
             try
             {
                 if (!IsKnownPeer(peer))
@@ -491,6 +493,35 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn($"[IncomingPacketRouter] Error processing packet from peer {peer.Value}: {ex.Message}");
             }
+            finally
+            {
+                if ((_diagnosticsProvider()?.RejectedPackets ?? 0) > rejectedBefore)
+                    LogRejectedPacket(peer, span);
+            }
+        }
+
+        private static readonly Dictionary<int, int> _rejectedLogCounts = new Dictionary<int, int>();
+
+        /// <summary>Logs which packet was rejected and from whom (first few of each type), so the
+        /// diagnostics "Rejected" counter can always be traced to a packet type.</summary>
+        private static void LogRejectedPacket(NetworkPeerId peer, ReadOnlySpan<byte> span)
+        {
+            try
+            {
+                int id = -1;
+                PacketHeader header = default;
+                bool hasHeader = false;
+                if (span.Length >= PacketHeader.HeaderSize)
+                    hasHeader = PacketHeader.TryReadFrom(span, out header);
+                if (hasHeader) id = (int)header.PacketId;
+                _rejectedLogCounts.TryGetValue(id, out int seen);
+                if (seen >= 3) return;
+                _rejectedLogCounts[id] = seen + 1;
+                SilksongCoopPlugin.LogWarn(hasHeader
+                    ? $"[IncomingPacketRouter] rejected packet 0x{id:X2} ({(PacketType)id}) from peer {peer.Value} len={span.Length}"
+                    : $"[IncomingPacketRouter] rejected malformed packet from peer {peer.Value} len={span.Length}");
+            }
+            catch { }
         }
 
         private void ApplyRemoteDeathVisibility(NetworkPeerId peer, DeathEventType eventType)

@@ -344,11 +344,13 @@ namespace SilksongCoop.Mod.UI
 
     public sealed class NetworkDiagnostics : INetworkDiagnostics
     {
+        private long _rejected;
+        public long RejectedPackets => _rejected;
         public void RecordPing(float pingMs) { }
         public void RecordLossPercent(float percent) { }
         public void RecordSent(int byteCount) { }
         public void RecordReceived(int byteCount) { }
-        public void RecordRejected() { }
+        public void RecordRejected() { _rejected++; }
     }
 }
 
