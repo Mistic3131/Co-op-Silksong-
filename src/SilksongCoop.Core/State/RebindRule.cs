@@ -66,6 +66,29 @@ namespace SilksongCoop.Core.State
         /// <summary>True while a just-restored hero is still inside the post-freedom grace.</summary>
         public static bool InRestoreGrace(double now, double restoredAt, float graceSeconds) =>
             graceSeconds > 0f && restoredAt >= 0.0 && now >= restoredAt && now - restoredAt < graceSeconds;
+
+        /// <summary>
+        /// True when a Down reaching the host must be dropped as a stale duplicate: a repeat of
+        /// a down sent before the player was freed. A down that just began (fresh) is never
+        /// dropped — a freed player who falls again at once gets a new cocoon, otherwise the
+        /// host would free them, drop their real new down and leave them downed without a
+        /// cocoon anyone can see.
+        /// </summary>
+        public static bool IgnoreDownAfterFreed(bool fresh, double now, double freedAt, float graceSeconds) =>
+            !fresh && InRestoreGrace(now, freedAt, graceSeconds);
+
+        /// <summary>
+        /// Damage immunity of a hero put back in play by a rescue: the game's own invulnerability
+        /// window or the configured revive invulnerability, whichever is longer (both capped at
+        /// 10 s, never negative). Without it a friend freed in the middle of a fight is cut down
+        /// again before they can move, opens another cocoon and the rescue loops.
+        /// </summary>
+        public static float RestoreInvulnerability(float gameInvul, float reviveInvul)
+        {
+            float game = gameInvul > 0f ? Math.Min(gameInvul, 10f) : 0f;
+            float revive = reviveInvul > 0f ? Math.Min(reviveInvul, 10f) : 0f;
+            return Math.Max(game, revive);
+        }
     }
 
     /// <summary>

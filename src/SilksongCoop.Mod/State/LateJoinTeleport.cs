@@ -367,21 +367,37 @@ namespace SilksongCoop.Mod.State
 
             // Nothing to do while the local player is dead, downed, watching or a spectator.
             var death = plugin.DeathCoordinator;
-            if (death != null && death.CurrentState != DeathState.Alive) return;
-            if (plugin.ReviveCoordinator?.Spectator.IsActive == true) return;
             var rebind = plugin.RebindCoordinator;
-            if (rebind != null && (rebind.IsDowned || rebind.IsWatching)) return;
-
             var hero = HeroController.SilentInstance;
+            if ((death != null && death.CurrentState != DeathState.Alive) ||
+                plugin.ReviveCoordinator?.Spectator.IsActive == true ||
+                (rebind != null && (rebind.IsDowned || rebind.IsWatching)))
+            {
+                PauseGiveUpWhileBlocked();
+                return;
+            }
+
             if (hero == null || hero.gameObject == null || hero.cState == null) return;
-            if (hero.cState.dead || hero.cState.transitioning || hero.cState.hazardRespawning) return;
-            if (CutsceneFollower.Playing) return;
+            if (hero.cState.dead || hero.cState.transitioning || hero.cState.hazardRespawning)
+            {
+                PauseGiveUpWhileBlocked();
+                return;
+            }
+            if (CutsceneFollower.Playing)
+            {
+                PauseGiveUpWhileBlocked();
+                return;
+            }
 
             // The opening (Opening_Sequence*) and the first tutorial cinematics keep
             // control away or hold the player in their own scene: wait until the hero is
             // back in control (the game gives it after the opening finishes).
             if (IsOpeningScene(scene)) return;
-            if (!hero.acceptingInput || hero.controlReqlinquished) return;
+            if (!hero.acceptingInput || hero.controlReqlinquished)
+            {
+                PauseGiveUpWhileBlocked();
+                return;
+            }
 
             float now = Time.unscaledTime;
 
@@ -466,6 +482,16 @@ namespace SilksongCoop.Mod.State
             _stage = Stage.Done;
             SilksongCoopPlugin.LogInfo($"[LateJoin] moved guest to host at ({safeX:F1}, {safeY:F1}) in {scene} (host at {hostX:F1}, {hostY:F1})");
             try { CoopChat.ShowSystem(Loc.T("Moved to the host")); } catch { }
+        }
+
+        /// <summary>
+        /// The guest cannot travel right now (dead, downed, in a cutscene or a transition):
+        /// the "yes" they already gave keeps its full time instead of running out while they
+        /// are in no state to move (that used to cancel a move the player had accepted).
+        /// </summary>
+        private static void PauseGiveUpWhileBlocked()
+        {
+            if (_stage == Stage.Armed) _armedAt = Time.unscaledTime;
         }
 
         /// <summary>

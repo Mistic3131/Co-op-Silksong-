@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.28-beta (prerelease) | coopfix46 | 19.12 | fixes after the 4.1.27 live test: a fresh Down right after a Freed is accepted (Flags bit `DownFresh`) so the freed friend gets a new cocoon instead of being dropped by the host's grace; a freed hero gets the revive invulnerability window (2.5 s) instead of the short hit window; `ShowHero` restores only the renderers it hid (no more nail-slash meshes woken up — the frozen slash around the hero after any revive); a partner's cocoon is shown again if its object was unloaded; the late-join give-up clock pauses while the guest cannot move |
 | 4.1.27-beta (prerelease) | coopfix45 | 19.12 | rollback of the 4.1.26 cocoon map markers / tint / 0x6A packet (they overlapped the partner map icon and showed wrong positions); frozen "death slash" fixed: the Rebind cocoon look no longer falls back to HeroController.heroDeathPrefab, a partner's Rebind cocoon is dropped on Expired/timeout, and leftover HeroDeathSequence bursts are swept twice a second while the hero is alive; rejected packets are now logged with their type and peer |
 | 4.1.26-beta (prerelease) | coopfix44 | 19.12 | wallet cocoons are fully distinguishable: own cocoon gold, partner's blue (world replica and map); cocoon markers on the room/quick map and wide zone map placed at the exact cocoon position even in a not-loaded room (scene size relayed via additive packet 0x6A WalletCocoonExtra); own vanilla corpse markers tinted gold **— rolled back in 4.1.27** |
 | 4.1.25-beta (prerelease) | coopfix43 | 19.12 | live-test fixes: room jump finishes the hero entry after the empty-gate transition (no stuck EXITING_SCENE: input, camera, FULL_DAMAGE/isInvincible and silk audio restored); revive-at-partner/bench reset FULL_DAMAGE, remove leftover death burst (HeroDeathSequence), invulnerability watchdogs; cocoon replica stripped like RebindLook and placed at marker.transform (position/rotation) |
@@ -49,6 +50,48 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.28-beta / coopfix46 (19.12.2026, beta prerelease)
+
+Fixes after the 4.1.27 live test (host and guest logs, 19.12 ~18:20–18:34). Protocol v15,
+additive only: the Down packet uses the already reserved `Flags` byte (bit 0x01).
+Build 0 warnings / 0 errors, xUnit 2616/2616, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.28-beta.
+
+Boss fight / wave revives kept looping (freed → down again → host dropped the down):
+- The host log showed "ignored a Down from player … right after their Freed" right after
+  each "freed them (heal 3)" (Fourth Chorus, Room_CrowCourt waves), and the guest was left
+  downed without a cocoon the host could see. Now a Down carries
+  `RebindCocoonFlags.DownFresh` (Flags bit 0x01) on the first send from `GoDown`; its
+  one-second retries do not. The host accepts a fresh down even inside the 1.5 s restore
+  grace (`RebindRule.IgnoreDownAfterFreed`) and drops only a retry of the old down; the
+  accepted Down news keeps the bit so the other peer shows the new cocoon too.
+- A freed hero now gets the configured revive invulnerability (default 2.5 s,
+  `RebindRule.RestoreInvulnerability`, never less than the game's own `INVUL_TIME`) instead
+  of the short hit window — in the middle of a fight the friend was cut down again before
+  they could move and opened another cocoon at once.
+
+Frozen slash around the hero after any revive (the real source):
+- `RebindCoordinator.ShowHero` used to switch on every renderer in the hero's children when
+  the held hero came back. That woke the nail-slash meshes (`NailSlash.mesh`, disabled by
+  the game while idle): a frozen white slash stuck to the hero wherever the revive happened.
+  Hiding now records the renderers that were actually on, and showing switches back only
+  those (attack slashes are never restored); with no record (hero rebuilt by a scene reload)
+  only the body `MeshRenderer` is enabled, as the game's own `Respawn` does.
+
+A partner's cocoon not shown:
+- `RebindLook.IsShowing` + `TickRemoteCocoons`: when the cocoon object was unloaded (room
+  reload) while `Visible` stayed true, the cocoon never came back. The look is re-shown now
+  (throttled to twice a second).
+
+Late-join teleport "not always":
+- the 3-minute give-up clock now pauses while the guest is in no state to move (dead,
+  downed, watching, in a cutscene, transitioning, no input) instead of cancelling a move
+  the guest had already accepted (`LateJoinTeleport.PauseGiveUpWhileBlocked`).
+
+Tests: new `RebindBossReviveTests` +8 (fresh-down rule, restore invulnerability, packet
+flag round-trip, source guards for ShowHero, the fresh-down host path, the invulnerability
+window, the cocoon re-show, the late-join clock).
 
 ## 4.1.27-beta / coopfix45 (19.12.2026, beta prerelease)
 

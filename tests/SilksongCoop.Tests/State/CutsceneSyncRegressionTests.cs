@@ -132,7 +132,7 @@ namespace SilksongCoop.Tests
             Assert.Contains("IsOpeningScene(scene)", file);
             Assert.Contains("Opening_Sequence", file);
             Assert.Contains("prober.TryFindSafeGround(hostX, hostY, out float safeX, out float safeY)", file);
-            Assert.Contains("if (!hero.acceptingInput || hero.controlReqlinquished) return;", file);
+            Assert.Contains("if (!hero.acceptingInput || hero.controlReqlinquished)", file);
             Assert.Contains("spawner.IsRemoteInSameScene(host)", file);
             Assert.Contains("Loc.T(\"Moved to the host\")", file);
 

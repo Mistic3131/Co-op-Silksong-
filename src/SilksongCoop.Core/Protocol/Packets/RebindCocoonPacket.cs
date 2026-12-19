@@ -26,6 +26,17 @@ namespace SilksongCoop.Core.Protocol.Packets
         Ended = 7
     }
 
+    /// <summary>Bits of the <see cref="RebindCocoonPacket.Flags"/> byte.</summary>
+    public static class RebindCocoonFlags
+    {
+        /// <summary>
+        /// A Down for a down that just began (not a retry of an older one): the host opens a
+        /// new cocoon even inside the short grace after this player was freed. A Down without
+        /// this bit is a repeat of a down already sent and stays inside that grace.
+        /// </summary>
+        public const byte DownFresh = 0x01;
+    }
+
     /// <summary>
     /// Wire packet of the Rebind rescue feature (type 0x63). It carries one piece of the
     /// cocoon state machine so every peer can show the same cocoons, reach rings and
@@ -62,7 +73,7 @@ namespace SilksongCoop.Core.Protocol.Packets
         /// <summary>Hash of the scene the down happened in (the room that owns the cocoon).</summary>
         public int SceneHash;
 
-        /// <summary>Reserved flags (0 today).</summary>
+        /// <summary>Bits of <see cref="RebindCocoonFlags"/> (0 today; unknown bits are ignored).</summary>
         public byte Flags;
 
         public RebindCocoonKind GetKind() => (RebindCocoonKind)Kind;

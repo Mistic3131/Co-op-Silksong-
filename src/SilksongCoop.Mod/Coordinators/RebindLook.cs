@@ -112,6 +112,10 @@ namespace SilksongCoop.Mod.Coordinators
             catch { /* ignore teardown errors */ }
         }
 
+        /// <summary>True while this player's cocoon object is really in the loaded scene.</summary>
+        public static bool IsShowing(ulong player) =>
+            Looks.TryGetValue(player, out var look) && look.Cocoon != null;
+
         public static void Clear()
         {
             var keys = new List<ulong>(Looks.Keys);

@@ -90,6 +90,7 @@ namespace SilksongCoop.Mod.Coordinators
             public float WindowSeconds;
             public double SinceLocal;
             public bool Visible;
+            public double LastShowTry;
         }
 
         private readonly Dictionary<ulong, RemoteCocoon> _remoteCocoons = new Dictionary<ulong, RemoteCocoon>();
@@ -450,7 +451,7 @@ namespace SilksongCoop.Mod.Coordinators
             else
             {
                 // The host orders the down: the host echoes it back with the accepted window.
-                SendRaw(BuildDownRequest(localId, sceneHash));
+                SendRaw(BuildDownRequest(localId, sceneHash, fresh: true));
             }
 
             SilksongCoopPlugin.LogInfo($"[Rebind] down in {downScene}{(onSafeGround ? " (hazard: on safe ground)" : "")}");
@@ -458,7 +459,7 @@ namespace SilksongCoop.Mod.Coordinators
             return true;
         }
 
-        private RebindCocoonPacket BuildDownRequest(ulong localId, int sceneHash) => new RebindCocoonPacket
+        private RebindCocoonPacket BuildDownRequest(ulong localId, int sceneHash, bool fresh) => new RebindCocoonPacket
         {
             Kind = (byte)RebindCocoonKind.Down,
             PlayerId = localId,
@@ -466,7 +467,8 @@ namespace SilksongCoop.Mod.Coordinators
             Y = _downY,
             PassedSeconds = 0,
             WindowSeconds = CoopRules.RebindTimeSeconds,
-            SceneHash = sceneHash
+            SceneHash = sceneHash,
+            Flags = fresh ? RebindCocoonFlags.DownFresh : (byte)0
         };
 
         private static Vector3 SafeGround(HeroController hero)
@@ -613,7 +615,7 @@ namespace SilksongCoop.Mod.Coordinators
                 if (_downResendAt <= 0f)
                 {
                     _downResendAt = 1f;
-                    SendRaw(BuildDownRequest(LocalId(), LocalSceneHash()));
+                    SendRaw(BuildDownRequest(LocalId(), LocalSceneHash(), fresh: false));
                 }
             }
 
@@ -758,11 +760,18 @@ namespace SilksongCoop.Mod.Coordinators
                     continue;
                 }
                 bool show = cocoon.SceneHash == localHash;
-                if (show && !cocoon.Visible)
+                // Also re-show when the look's object is gone: a room reload unloads the cocoon
+                // object while Visible stayed true, so the friend's cocoon vanished for good.
+                bool lost = cocoon.Visible && !RebindLook.IsShowing(id);
+                if (show && (!cocoon.Visible || lost))
                 {
-                    float passed = (float)Math.Max(0.0, now - cocoon.SinceLocal);
-                    RebindLook.Show(id, cocoon.Position, cocoon.WindowSeconds, passed);
-                    cocoon.Visible = true;
+                    if (!cocoon.Visible || now - cocoon.LastShowTry >= 0.5)
+                    {
+                        cocoon.LastShowTry = now;
+                        float passed = (float)Math.Max(0.0, now - cocoon.SinceLocal);
+                        RebindLook.Show(id, cocoon.Position, cocoon.WindowSeconds, passed);
+                        cocoon.Visible = true;
+                    }
                 }
                 else if (!show && cocoon.Visible)
                 {
@@ -821,7 +830,8 @@ namespace SilksongCoop.Mod.Coordinators
                     _window.Accept(packet.WindowSeconds);
                     return;
                 }
-                RegisterRemoteDown(id, packet.X, packet.Y, packet.SceneHash, packet.WindowSeconds, packet.PassedSeconds);
+                RegisterRemoteDown(id, packet.X, packet.Y, packet.SceneHash, packet.WindowSeconds, packet.PassedSeconds,
+                    (packet.Flags & RebindCocoonFlags.DownFresh) != 0);
                 return;
             }
 
@@ -882,9 +892,12 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 case RebindCocoonKind.Down:
                 {
-                    // A stale/duplicated Down arriving right after the host freed this player
-                    // must not re-open the cocoon (the freed player's cocoon would flicker).
-                    if (RebindRule.InRestoreGrace(Time.unscaledTimeAsDouble,
+                    // A Down that just began (fresh) is always taken, even right after this
+                    // player was freed: they fell again at once and need a new cocoon. Only a
+                    // retry of an older down arriving right after the Freed is a stale duplicate
+                    // that must not re-open the cocoon.
+                    bool fresh = (packet.Flags & RebindCocoonFlags.DownFresh) != 0;
+                    if (RebindRule.IgnoreDownAfterFreed(fresh, Time.unscaledTimeAsDouble,
                             _freedAt.TryGetValue(senderId, out var freedAt) ? freedAt : -1.0,
                             RebindRule.RestoreGraceSeconds))
                     {
@@ -901,7 +914,7 @@ namespace SilksongCoop.Mod.Coordinators
                         float windowSeconds = CoopRules.RebindTimeSeconds;
                         var sender = new NetworkPeerId(senderId);
                         _deathCoordinator.OnRemotePartnerDowned(sender, packet.X, packet.Y, windowSeconds);
-                        RegisterRemoteDown(senderId, packet.X, packet.Y, packet.SceneHash, windowSeconds, packet.PassedSeconds);
+                        RegisterRemoteDown(senderId, packet.X, packet.Y, packet.SceneHash, windowSeconds, packet.PassedSeconds, fresh);
                         var newsPacket = new RebindCocoonPacket
                         {
                             Kind = (byte)RebindCocoonKind.Down,
@@ -910,7 +923,8 @@ namespace SilksongCoop.Mod.Coordinators
                             Y = packet.Y,
                             PassedSeconds = packet.PassedSeconds,
                             WindowSeconds = windowSeconds,
-                            SceneHash = packet.SceneHash
+                            SceneHash = packet.SceneHash,
+                            Flags = fresh ? RebindCocoonFlags.DownFresh : (byte)0
                         };
                         // The downed peer learns its down was accepted (with the host's window);
                         // every other peer gets the cocoon of the room.
@@ -965,7 +979,10 @@ namespace SilksongCoop.Mod.Coordinators
                     X = item.X,
                     Y = item.Y,
                     WindowSeconds = item.Kind == RebindCocoonKind.Down ? CoopRules.RebindTimeSeconds : 0f,
-                    SceneHash = sceneHash
+                    SceneHash = sceneHash,
+                    // A Down news always describes a down the host accepted: peers must show
+                    // its cocoon even inside the grace after that player's Freed.
+                    Flags = item.Kind == RebindCocoonKind.Down ? RebindCocoonFlags.DownFresh : (byte)0
                 });
             }
         }
@@ -1007,12 +1024,13 @@ namespace SilksongCoop.Mod.Coordinators
             }
         }
 
-        private void RegisterRemoteDown(ulong playerId, float x, float y, int sceneHash, float windowSeconds, ushort passedSeconds)
+        private void RegisterRemoteDown(ulong playerId, float x, float y, int sceneHash, float windowSeconds, ushort passedSeconds, bool fresh = false)
         {
             if (playerId == 0) return;
             // A stale/duplicated Down right after this player's Freed must not re-open the
-            // cocoon on our screen (the freed player's cocoon must not flicker back).
-            if (RebindRule.InRestoreGrace(Time.unscaledTimeAsDouble,
+            // cocoon on our screen (the freed player's cocoon must not flicker back). A down
+            // that just began (fresh) is a real new cocoon and is always shown.
+            if (RebindRule.IgnoreDownAfterFreed(fresh, Time.unscaledTimeAsDouble,
                     _freedAt.TryGetValue(playerId, out var freedAt) ? freedAt : -1.0,
                     RebindRule.RestoreGraceSeconds))
                 return;
@@ -1252,9 +1270,50 @@ namespace SilksongCoop.Mod.Coordinators
             try { GameManager.instance?.cameraCtrl?.PositionToHero(forceDirect: false); } catch { }
         }
 
+        private static HeroController? _hiddenHero;
+        private static readonly List<Renderer> _hiddenRenderers = new List<Renderer>();
+
+        /// <summary>
+        /// Hides the hero's look while it is held out of play and brings it back afterwards.
+        /// Hiding remembers exactly which renderers were on; showing switches only those back
+        /// on. A blanket enable of every child renderer also turned on the sleeping attack
+        /// effects — the nail slash meshes above all — and left a frozen white slash stuck to
+        /// the hero after the revive (the game enables a slash only while its animation runs).
+        /// </summary>
         private static void ShowHero(HeroController hero, bool shown)
         {
-            foreach (var renderer in hero.GetComponentsInChildren<Renderer>()) renderer.enabled = shown;
+            if (!shown)
+            {
+                _hiddenRenderers.Clear();
+                _hiddenHero = hero;
+                foreach (var renderer in hero.GetComponentsInChildren<Renderer>(true))
+                {
+                    if (renderer == null || !renderer.enabled) continue;
+                    _hiddenRenderers.Add(renderer);
+                    renderer.enabled = false;
+                }
+                return;
+            }
+
+            if (ReferenceEquals(_hiddenHero, hero))
+            {
+                for (int i = 0; i < _hiddenRenderers.Count; i++)
+                {
+                    var renderer = _hiddenRenderers[i];
+                    if (renderer == null) continue;
+                    // A slash arc belongs to the attack logic, never to the hero's look.
+                    if (renderer.GetComponent<NailAttackBase>() != null) continue;
+                    renderer.enabled = true;
+                }
+                _hiddenRenderers.Clear();
+                _hiddenHero = null;
+                return;
+            }
+
+            // Nothing was hidden on this hero (it was rebuilt by a scene reload): switch on only
+            // its body renderer, the way the game's own Respawn does.
+            var body = hero.GetComponent<MeshRenderer>();
+            if (body != null) body.enabled = true;
         }
 
         private void EndDown(bool backToCocoon)
@@ -1384,10 +1443,16 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 if (hero != null)
                 {
+                    float reviveInvul = 0f;
+                    try { reviveInvul = SilksongCoopPlugin.Instance?.ReviveInvulnerabilityConfig?.Value ?? 0f; } catch { }
+                    // Same protection as the revive at a partner: a friend freed in the middle
+                    // of a fight must not be cut down again before they can move (that opened
+                    // another cocoon at once and the rescue went in circles).
+                    float duration = RebindRule.RestoreInvulnerability(hero.INVUL_TIME, reviveInvul);
                     AccessTools.Method(typeof(HeroController), "StartInvulnerable")?
-                        .Invoke(hero, new object[] { hero.INVUL_TIME });
+                        .Invoke(hero, new object[] { duration });
                     _invulnWatchdogHero = hero;
-                    _invulnWatchdogUntil = Time.unscaledTime + Math.Max(1f, hero.INVUL_TIME) + 3f;
+                    _invulnWatchdogUntil = Time.unscaledTime + Math.Max(1f, duration) + 3f;
                 }
             }
             catch (Exception ex)
