@@ -147,7 +147,11 @@ namespace SilksongCoop.Mod.Hooks
                 if (RemoteApplyScope.IsActive) return;
                 if (!PlayerData.HasInstance) return;
                 var pd = PlayerData.instance;
-                if (pd == null || string.IsNullOrEmpty(pd.HeroCorpseScene)) return;
+                if (pd == null) return;
+                // Do not require pd.HeroCorpseScene here: the "Return Cocoon" item calls
+                // PrepareCocoonBreak (which clears the corpse fields) BEFORE CocoonBroken.
+                // The tracker still holds the local cocoon, so the break is announced and
+                // partners remove their replica instead of keeping a ghost forever.
                 _vanillaBreakValid = WalletCocoonController.HasLocalCocoon();
             }
             catch { }

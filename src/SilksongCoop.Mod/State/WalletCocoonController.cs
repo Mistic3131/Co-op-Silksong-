@@ -36,6 +36,7 @@ namespace SilksongCoop.Mod.State
 
         private static bool _installed;
         private static bool _wasConnected;
+        private static bool _localCocoonChecked;
         private static float _nextVisualRefreshAt;
         private static string _lastScene = string.Empty;
 
@@ -90,9 +91,11 @@ namespace SilksongCoop.Mod.State
                 if (!_wasConnected)
                 {
                     _wasConnected = true;
+                    _localCocoonChecked = false;
                     KnownPeers.Clear();
                 }
 
+                AdoptExistingLocalCocoon(plugin, session);
                 SendActiveCocoonsToNewPeers(plugin, session);
 
                 string scene = CurrentSceneName();
@@ -326,14 +329,17 @@ namespace SilksongCoop.Mod.State
         private static void HandleValidatedPacket(NetworkPeerId peer, WalletCocoonPacket packet)
         {
             var plugin = SilksongCoopPlugin.Instance;
-            if (plugin == null || plugin.SessionState?.IsConnected != true) return;
+            var session = plugin?.SessionState;
+            if (plugin == null || session?.IsConnected != true) return;
             if (!plugin.CanTrackCurrency) return;
-            ulong localOwner = plugin.SessionState.LocalPeerId?.Value ?? 0;
+            ulong localOwner = session.LocalPeerId?.Value ?? 0;
 
             if (packet.Kind == (byte)WalletCocoonKind.Spawn)
             {
-                // Only the dying player's own game announces its cocoon.
-                if (packet.Owner != peer.Value) return;
+                // The dying player's own game announces its cocoon; a peer repeating it
+                // (late-join catch-up, reconnect) is fine as long as the Owner is in this
+                // session. A packet claiming an unknown owner is rejected.
+                if (packet.Owner != peer.Value && !IsSessionOwner(session, packet.Owner)) return;
 
                 bool accepted = State.ApplySpawn(packet.Owner, packet.CocoonId, packet.Scene ?? string.Empty,
                     packet.MarkerGuid ?? string.Empty, packet.X, packet.Y, packet.Amount, packet.Currency, out var replaced);
@@ -387,11 +393,65 @@ namespace SilksongCoop.Mod.State
             };
         }
 
+        private static bool IsSessionOwner(CoopSessionState session, ulong owner)
+        {
+            if (owner == 0) return false;
+            if (session.LocalPeerId.HasValue && session.LocalPeerId.Value.Value == owner) return true;
+            var peers = session.RemotePeerIds;
+            if (peers == null) return false;
+            for (int i = 0; i < peers.Count; i++)
+                if (peers[i].Value == owner) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Registers the local player's own unbroken cocoon saved in PlayerData at the start
+        /// of a session (left from single-player or an earlier session / reconnect) and
+        /// announces it, so every partner sees and can break it. Runs once per connection
+        /// after the save is ready; a cocoon already known from a fresh death is left alone.
+        /// </summary>
+        private static void AdoptExistingLocalCocoon(SilksongCoopPlugin plugin, CoopSessionState session)
+        {
+            if (_localCocoonChecked || !plugin.IsSaveReady) return;
+            ulong localOwner = session.LocalPeerId?.Value ?? 0;
+            if (localOwner == 0) return;
+            var pd = PlayerData.instance;
+            if (pd == null) return;
+            _localCocoonChecked = true;
+            try
+            {
+                if (State.FindByOwner(localOwner) != null) return;
+                string scene = pd.HeroCorpseScene ?? string.Empty;
+                int amount = pd.HeroCorpseMoneyPool;
+                if (string.IsNullOrEmpty(scene) || amount <= 0) return;
+                amount = Math.Min(amount, PacketValidator.MaxReasonableCurrency);
+                string marker = pd.HeroCorpseMarkerGuid != null && pd.HeroCorpseMarkerGuid.Length > 0
+                    ? Convert.ToBase64String(pd.HeroCorpseMarkerGuid)
+                    : string.Empty;
+                Vector2 pos = pd.HeroDeathScenePos;
+                Guid cocoonId = Guid.NewGuid();
+                if (!State.ApplySpawn(localOwner, cocoonId, scene, marker, pos.x, pos.y, amount,
+                        (byte)Core.Protocol.Packets.CurrencyType.Rosaries, out _)) return;
+                var entry = State.FindById(cocoonId);
+                if (entry == null) return;
+                SilksongCoopPlugin.LogInfo(
+                    $"[Economy] Announcing existing local cocoon: {amount} rosaries in '{scene}'");
+                SendToAll(BuildPacket(WalletCocoonKind.Spawn, entry));
+                if (string.Equals(scene, CurrentSceneName(), StringComparison.Ordinal))
+                    EnsureVisual(entry);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Economy] AdoptExistingLocalCocoon error: {ex.Message}");
+            }
+        }
+
         private static void SendToAll(WalletCocoonPacket packet)
         {
             var plugin = SilksongCoopPlugin.Instance;
             var transport = plugin?.ActiveTransport;
             if (plugin == null || transport == null || plugin.SessionState?.IsConnected != true) return;
+            if (!WalletCocoonPacket.Validate(packet)) return;
             PacketSender.SendToAll(transport, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
                 WalletCocoonPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
         }
@@ -416,13 +476,21 @@ namespace SilksongCoop.Mod.State
             }
 
             var present = new HashSet<ulong>();
+            var handshake = plugin.HandshakeCoordinator;
             for (int i = 0; i < peers.Count; i++)
             {
                 var peer = peers[i];
                 present.Add(peer.Value);
+                // Wait until currency sharing with this peer is live: a Spawn sent before
+                // its save/wallet is ready is dropped on the other side and would never
+                // be repeated.
+                if (handshake == null || !handshake.CanShareWith(peer, SaveSharing.Currency)) continue;
                 if (!KnownPeers.Add(peer.Value)) continue;
                 foreach (var entry in State.Snapshot())
-                    SendTo(transport, peer, BuildPacket(WalletCocoonKind.Spawn, entry));
+                {
+                    var packet = BuildPacket(WalletCocoonKind.Spawn, entry);
+                    if (WalletCocoonPacket.Validate(packet)) SendTo(transport, peer, packet);
+                }
             }
 
             if (KnownPeers.Count > present.Count)
@@ -647,6 +715,7 @@ namespace SilksongCoop.Mod.State
             State.Clear();
             KnownPeers.Clear();
             _wasConnected = false;
+            _localCocoonChecked = false;
             _lastScene = string.Empty;
             _nextVisualRefreshAt = 0f;
         }

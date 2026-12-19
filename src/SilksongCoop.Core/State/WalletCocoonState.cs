@@ -199,8 +199,8 @@ namespace SilksongCoop.Core.State
         public static int PoolAfterDeath(int oldPool, int poolFromWallet, int maxAmount)
         {
             long sum = (long)Math.Max(0, oldPool) + Math.Max(0, poolFromWallet);
-            if (sum < 0) return 0;
-            return sum > maxAmount ? maxAmount : (int)sum;
+            int max = Math.Max(0, maxAmount);
+            return sum > max ? max : (int)sum;
         }
 
         /// <summary>The shared-wallet delta for the money a death moved into the cocoon.</summary>

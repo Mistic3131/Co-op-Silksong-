@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.24-beta (prerelease) | coopfix42 | 19.12 | wallet cocoons: catch-up Spawn accepted from any peer when the Owner is in the session, existing local cocoon adopted+announced on connect, catch-up waits for currency sharing, Spawn validated before send, break announced for the "Return Cocoon" item too (no ghost replica / no double credit); PoolAfterDeath never negative |
 | 4.1.23-beta (prerelease) | coopfix41 | 19.12 | code-review fixes: teleport prompt timeout also in the same-frame answer + expired prompt notice ("Time is up..."), "no" cancels an armed move, fade-in restored even after cancel/timeout, all give-up paths report in chat, stale HostScene packets ignored; silk gain clamp fixed; shop enum-int reads + item-name consistency; Bonetown story-skip guard; rescue/boss state cleared on session reset; parser tolerates trailing punctuation |
 | 4.1.22-beta (prerelease) | coopfix40 | 19.12 | the late-join teleport prompt ("Move to the host? Type yes or no in chat") now expires after 3 minutes (`PromptTimeoutSeconds = 180`): no answer in time cancels the move for the rest of the connection — a late "yes" no longer arms it; chat note "No answer — move to the host cancelled"; new connection asks again |
 | 4.1.21-beta (prerelease) | coopfix39 | 19.12 | late-join teleport now asks the guest in chat first ("Move to the host? Type yes or no in chat"): `yes` (да, y, д, 1, +) arms the move, `no` (нет, n, н, 0, -) leaves the guest where it is; the answer is consumed by the mod (not broadcast as chat); reminder every 20 s while pending; `YesNoAnswerParser` in Core |
@@ -46,6 +47,38 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.24-beta / coopfix42 (19.12.2026, beta prerelease)
+
+Shared wallet cocoon visibility and break-flow fixes. Protocol v15 (no new packets).
+Build 0 warnings / 0 errors, xUnit 2598/2598, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.24-beta.
+
+Wallet cocoon (0x66):
+- A Spawn packet repeated by a peer (late-join catch-up, reconnect) is now accepted when
+  the packet's Owner is part of the session (own peer or any peer in RemotePeerIds), not
+  only when it comes directly from the Owner. Before, catch-up Spawn about a third
+  player's cocoon — or about the reconnecting player's own cocoon — was dropped, so
+  teammates could miss each other's cocoons.
+- Existing local cocoon: at the start of a session (once per connection, once the save is
+  ready) the controller reads PlayerData.HeroCorpseScene / HeroCorpseMoneyPool /
+  HeroCorpseMarkerGuid / HeroDeathScenePos and, if an unbroken cocoon is saved from
+  single-player or an earlier session, registers it and announces it to partners
+  ("Announcing existing local cocoon"). It then shows for everyone and can be broken by
+  anyone, with the money returning to the shared wallet.
+- Catch-up Spawns are sent only after currency sharing with that peer is live
+  (HandshakeCoordinator.CanShareWith(peer, SaveSharing.Currency)) and every packet is
+  validated before sending, so a Spawn sent into a half-open handshake is no longer lost
+  for good.
+- Breaking a cocoon with the "Return Cocoon" item (UseTypes.ReturnCocoon calls
+  PrepareCocoonBreak — clearing HeroCorpseScene — before CocoonBroken) now announces the
+  break: CocoonBrokenPrefix no longer requires HeroCorpseScene to be non-empty and uses
+  HasLocalCocoon(). Before, partners kept a ghost replica that could be "broken" later
+  and credit the shared wallet a second time (money duplication); now the ghost and the
+  double credit are gone.
+- WalletCocoonRule.PoolAfterDeath clamps a negative maxAmount to zero.
+
+Tests: new WalletCocoonAndWalletFixTests (PoolAfterDeath boundary, source guards for the
+new acceptance/adoption/ready-gate/break-hook behaviour).
 ## 4.1.23-beta / coopfix41 (19.12.2026, beta prerelease)
 
 Code review and polish pass over the 4.1.22 tree. Protocol v15 (no new packets). Build
