@@ -80,13 +80,10 @@ namespace SilksongCoop.Mod.Hooks
                 {
                     try
                     {
-                        if (TryGetSubItem(__instance, subItemIndex) != null)
+                        if (TryGetSubItem(__instance, subItemIndex) != null &&
+                            TryReadPlayerInt(playerData, intName!, out int intValue))
                         {
-                            int intValue = playerData.GetInt(intName!);
-                            // PlayerData.GetInt returns -9999 when the field is missing or is not
-                            // an int/enum field; never put that sentinel on the wire.
-                            if (intValue != -9999)
-                                AddInt(intNames, intValues, intName!, intValue);
+                            AddInt(intNames, intValues, intName!, intValue);
                         }
                     }
                     catch { }
@@ -118,7 +115,8 @@ namespace SilksongCoop.Mod.Hooks
                         if (string.IsNullOrEmpty(opName) || !IsValidName(opName!)) continue;
                         try
                         {
-                            AddInt(intNames, intValues, opName!, playerData.GetInt(opName!));
+                            if (TryReadPlayerInt(playerData, opName!, out int opValue))
+                                AddInt(intNames, intValues, opName!, opValue);
                         }
                         catch { }
                     }
@@ -130,11 +128,19 @@ namespace SilksongCoop.Mod.Hooks
                 string itemName = string.Empty;
                 if (savedItem != null && !string.IsNullOrEmpty(savedItem.name) && IsValidName(savedItem.name))
                 {
+                    // Only the two kinds the packet can carry: any other SavedItem (e.g.
+                    // MateriumItem) must not put a name on the wire with ItemKind = None,
+                    // because the validator rejects such a packet as a whole.
                     if (savedItem is ToolItem)
+                    {
                         itemKind = (byte)ShopPurchaseItemKind.Tool;
+                        itemName = savedItem.name;
+                    }
                     else if (savedItem is CollectableItem)
+                    {
                         itemKind = (byte)ShopPurchaseItemKind.Collectable;
-                    itemName = savedItem.name;
+                        itemName = savedItem.name;
+                    }
                 }
 
                 // 6. Upgrade-from item (consumed locally; receiver consumes its own copy).
@@ -232,6 +238,47 @@ namespace SilksongCoop.Mod.Hooks
         [HarmonyPrefix]
         [HarmonyPatch(typeof(GameManager), nameof(GameManager.UpdateGameMapWithPopup))]
         public static bool PrefixUpdateGameMapWithPopup() => !RemoteApplyScope.IsActive;
+
+        /// <summary>
+        /// Reads a PlayerData numeric field safely. PlayerData.GetInt unboxes the field
+        /// directly as int, which throws InvalidCastException for enum-typed fields (e.g.
+        /// BellhomePaintColours), so the boxed value is converted explicitly here. Returns
+        /// false for missing fields, non-numeric values and the -9999 "missing" sentinel.
+        /// </summary>
+        private static bool TryReadPlayerInt(PlayerData playerData, string name, out int value)
+        {
+            value = 0;
+            try
+            {
+                var field = typeof(PlayerData).GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                if (field != null)
+                {
+                    object? raw = field.GetValue(playerData);
+                    if (raw is int intValue)
+                    {
+                        if (intValue == -9999) return false;
+                        value = intValue;
+                        return true;
+                    }
+                    if (raw != null && raw.GetType().IsEnum)
+                    {
+                        int enumValue = Convert.ToInt32(raw);
+                        if (enumValue == -9999) return false;
+                        value = enumValue;
+                        return true;
+                    }
+                    return false;
+                }
+                int got = playerData.GetInt(name);
+                if (got == -9999) return false;
+                value = got;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
 
         private static void AddBool(List<string> names, List<bool> values, string name)
         {

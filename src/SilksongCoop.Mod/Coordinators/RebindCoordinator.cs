@@ -205,6 +205,13 @@ namespace SilksongCoop.Mod.Coordinators
             ClearRemoteCocoons();
             _pendingOut.Clear();
             RestoreLocalOnSessionEnd();
+            // Also cleared when no local down/watch was active: an unfinished rescue must not
+            // leak into the next session (it would swallow every AddHealth as a rescue heal).
+            _rescuing = null;
+            _heal = 0;
+            _bindDone = false;
+            _wasBinding = false;
+            _window.Stop();
         }
 
         public void OnSessionEnded()

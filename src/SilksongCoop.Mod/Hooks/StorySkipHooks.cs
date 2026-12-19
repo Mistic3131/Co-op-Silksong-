@@ -156,7 +156,11 @@ namespace SilksongCoop.Mod.Hooks
                 if (string.Equals(scene.name, BonetownScene, StringComparison.Ordinal) &&
                     pd.GetBool(BonetownIntroFlag))
                 {
-                    TrySkipBonetownStory(scene);
+                    // A running collapse/dialogue cutscene is left to finish natively: the
+                    // Weakness Scene must not be touched while that cutscene plays.
+                    if (!TrySkipBonetownStory(scene)) return;
+                    // The Bonetown path already ends the Weakness Scene for churchKeeperIntro.
+                    if (string.Equals(boolName, BonetownIntroFlag, StringComparison.Ordinal)) return;
                 }
                 TrySkipWeaknessForFlag(scene, boolName!);
             }
@@ -174,8 +178,9 @@ namespace SilksongCoop.Mod.Hooks
         /// Disarms the Bonetown Churchkeeper intro and ends an already-active Weakness Scene.
         /// Does nothing while the collapse/dialogue cutscene is past its initial flag check:
         /// tearing down a running cutscene would leave faders/camera/control mid-state.
+        /// Returns false when such a cutscene is running so callers skip the Weakness Scene too.
         /// </summary>
-        private static void TrySkipBonetownStory(Scene scene)
+        private static bool TrySkipBonetownStory(Scene scene)
         {
             var fsms = UnityEngine.Object.FindObjectsByType<PlayMakerFSM>(
                 FindObjectsInactive.Include, FindObjectsSortMode.None);
@@ -199,7 +204,7 @@ namespace SilksongCoop.Mod.Hooks
 
                 SilksongCoopPlugin.LogInfo(
                     $"[StorySkip] Bonetown intro FSM '{fsm.gameObject.name}/{fsm.FsmName}' is in state '{state}'; leaving the running cutscene to finish natively");
-                return;
+                return false;
             }
 
             if (!foundChurchkeeperFsm && !_missingBoneFsmsLogged)
@@ -238,6 +243,7 @@ namespace SilksongCoop.Mod.Hooks
             }
 
             CancelWeaknessForFlag(scene, BonetownIntroFlag, fsms);
+            return true;
         }
 
         /// <summary>

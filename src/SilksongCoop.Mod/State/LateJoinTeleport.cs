@@ -31,7 +31,9 @@ namespace SilksongCoop.Mod.State
             Idle,
             PromptPending,
             Armed,
-            Done
+            Done,
+            /// <summary>The prompt timed out without an answer: the move is cancelled for this connection.</summary>
+            PromptExpired
         }
 
         private const float GiveUpSeconds = 180f;
@@ -56,8 +58,10 @@ namespace SilksongCoop.Mod.State
         private static float _hostSceneAt = -100f;
         private static float _nextSceneJumpAt;
         private static int _sceneJumps;
+        private static int _jumpFailures;
         private static string _jumpScene = string.Empty;
         private static bool _fadeInPending;
+        private static uint _lastHostSceneSeq;
 
         // Host: last announced scene.
         private static string _lastSentScene = string.Empty;
@@ -93,6 +97,7 @@ namespace SilksongCoop.Mod.State
         {
             _connectedLast = false;
             _stage = Stage.Idle;
+            _armedAt = 0f;
             _nextAttemptAt = 0f;
             _lastPromptAt = -100f;
             _promptStartedAt = -100f;
@@ -100,8 +105,10 @@ namespace SilksongCoop.Mod.State
             _hostSceneAt = -100f;
             _nextSceneJumpAt = 0f;
             _sceneJumps = 0;
+            _jumpFailures = 0;
             _jumpScene = string.Empty;
             _fadeInPending = false;
+            _lastHostSceneSeq = 0;
             _lastSentScene = string.Empty;
             _lastSentAt = -100f;
         }
@@ -141,7 +148,7 @@ namespace SilksongCoop.Mod.State
         /// </summary>
         internal static bool TryHandleChatInput(string? raw)
         {
-            if (_stage != Stage.PromptPending) return false;
+            if (_stage == Stage.Idle || _stage == Stage.Done) return false;
 
             var answer = YesNoAnswerParser.Parse(raw);
             if (answer == YesNoAnswer.None) return false;
@@ -149,6 +156,34 @@ namespace SilksongCoop.Mod.State
             var session = SilksongCoopPlugin.Instance?.SessionState;
             if (session == null || session.IsConnected != true || session.IsHost == true) return false;
             if (!session.RemotePeerId.HasValue) return false;
+
+            // The window may have run out in the same frame before the next Tick: close it first.
+            if (_stage == Stage.PromptPending) ExpirePromptIfDue(announce: false);
+
+            if (_stage == Stage.PromptExpired)
+            {
+                // Too late: the move stays cancelled for this connection, but the answer is
+                // still consumed locally (never broadcast) and the guest is told why nothing happens.
+                SilksongCoopPlugin.LogInfo($"[LateJoin] late answer after the 3-minute window ignored ({answer})");
+                try { CoopChat.ShowSystem(Loc.T("Time is up — move to the host cancelled")); } catch { }
+                return true;
+            }
+
+            if (_stage == Stage.Armed)
+            {
+                // While the move is under way a "no" cancels it; a repeated "yes" is ignored.
+                // Both are consumed locally so they never reach the partner as chat.
+                if (answer == YesNoAnswer.No)
+                {
+                    _stage = Stage.Done;
+                    _fadeInPending = false;
+                    SilksongCoopPlugin.LogInfo("[LateJoin] guest cancelled the move to the host");
+                    try { CoopChat.ShowSystem(Loc.T("Staying where you are")); } catch { }
+                }
+                return true;
+            }
+
+            if (_stage != Stage.PromptPending) return false;
 
             if (answer == YesNoAnswer.Yes)
             {
@@ -164,6 +199,23 @@ namespace SilksongCoop.Mod.State
                 _stage = Stage.Done;
                 SilksongCoopPlugin.LogInfo("[LateJoin] guest declined the move to the host");
                 try { CoopChat.ShowSystem(Loc.T("Staying where you are")); } catch { }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// Ends the prompt when three minutes passed without an answer. Returns true when the
+        /// prompt is (now) expired. The move is cancelled for the rest of the connection.
+        /// </summary>
+        private static bool ExpirePromptIfDue(bool announce)
+        {
+            if (_stage != Stage.PromptPending) return false;
+            if (Time.unscaledTime - _promptStartedAt < PromptTimeoutSeconds) return false;
+            _stage = Stage.PromptExpired;
+            SilksongCoopPlugin.LogInfo("[LateJoin] no answer in 3 minutes — move to host cancelled");
+            if (announce)
+            {
+                try { CoopChat.ShowSystem(Loc.T("No answer — move to the host cancelled")); } catch { }
             }
             return true;
         }
@@ -192,12 +244,14 @@ namespace SilksongCoop.Mod.State
                 Scene = scene
             };
             if (!HostScenePacket.Validate(packet)) return;
+            // Throttle on failures too: _lastSentScene is only updated once the send succeeds,
+            // so a refused send is retried after the interval instead of every frame.
+            _lastSentAt = now;
             if (!PacketSender.SendToAll(transport, packet, DeliveryMethod.Unreliable, NetworkChannels.World,
                     HostScenePacket.MaxEncodedBytes, plugin.MenuUI?.Diagnostics, "[LateJoin]"))
                 return;
 
             _lastSentScene = scene;
-            _lastSentAt = now;
         }
 
         private static bool HandlePacket(NetworkPeerId peer, PacketHeader header, ref PacketReader reader)
@@ -220,6 +274,12 @@ namespace SilksongCoop.Mod.State
             if (session == null || session.IsConnected != true || session.IsHost == true) return true;
             var host = session.RemotePeerId;
             if (!host.HasValue || host.Value != peer) return true;
+
+            // Unreliable packets can arrive out of order: ignore a stale announcement so a late
+            // packet from the host's previous room never throws the guest back there.
+            if (_lastHostSceneSeq != 0 && unchecked((int)(packet.Header.TickSequence - _lastHostSceneSeq)) <= 0)
+                return true;
+            _lastHostSceneSeq = packet.Header.TickSequence;
 
             _hostScene = packet.Scene;
             _hostSceneAt = Time.unscaledTime;
@@ -247,28 +307,42 @@ namespace SilksongCoop.Mod.State
                 _hostSceneAt = -100f;
                 _nextSceneJumpAt = 0f;
                 _sceneJumps = 0;
+                _jumpFailures = 0;
                 _jumpScene = string.Empty;
                 _fadeInPending = false;
+                _lastHostSceneSeq = 0;
             }
 
-            if (_stage == Stage.Done) return;
+            // Arrived in the host's room by our own jump: an empty entry gate skips the fade-in,
+            // so bring the picture back as soon as the room has loaded — even when the move was
+            // cancelled or timed out while the transition was in flight.
+            if (_fadeInPending)
+            {
+                var fadeGm = GameManager.instance;
+                if (fadeGm != null && !fadeGm.IsInSceneTransition)
+                {
+                    string fadeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                    if (string.Equals(_jumpScene, fadeScene, StringComparison.Ordinal))
+                    {
+                        try { fadeGm.FadeSceneIn(); } catch { }
+                        _fadeInPending = false;
+                    }
+                }
+            }
+
+            if (_stage == Stage.Done || _stage == Stage.PromptExpired) return;
 
             if (_stage == Stage.Armed && Time.unscaledTime - _armedAt > GiveUpSeconds)
             {
                 _stage = Stage.Done;
                 SilksongCoopPlugin.LogInfo("[LateJoin] teleport to host gave up (timeout)");
+                try { CoopChat.ShowSystem(Loc.T("Could not move to the host — cancelled")); } catch { }
                 return;
             }
 
             // No answer in three minutes: the move is cancelled for good — a late "yes" no
-            // longer arms it (TryHandleChatInput only accepts answers while PromptPending).
-            if (_stage == Stage.PromptPending && Time.unscaledTime - _promptStartedAt >= PromptTimeoutSeconds)
-            {
-                _stage = Stage.Done;
-                SilksongCoopPlugin.LogInfo("[LateJoin] no answer in 3 minutes — move to host cancelled");
-                try { CoopChat.ShowSystem(Loc.T("No answer — move to the host cancelled")); } catch { }
-                return;
-            }
+            // longer arms it (answers after the deadline are consumed with a local notice).
+            if (_stage == Stage.PromptPending && ExpirePromptIfDue(announce: true)) return;
 
             if (Time.unscaledTime < _nextAttemptAt) return;
             _nextAttemptAt = Time.unscaledTime + RetryInterval;
@@ -278,14 +352,6 @@ namespace SilksongCoop.Mod.State
             if (gm == null || gm.IsInSceneTransition) return;
 
             string scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
-
-            // Arrived in the host's room by our own jump: an empty entry gate skips the fade-in,
-            // so bring the picture back as soon as the room has loaded.
-            if (_fadeInPending && string.Equals(_jumpScene, scene, StringComparison.Ordinal))
-            {
-                try { gm.FadeSceneIn(); } catch { }
-                _fadeInPending = false;
-            }
 
             if (gm.GameState != GameState.PLAYING) return;
 
@@ -341,18 +407,21 @@ namespace SilksongCoop.Mod.State
             if (haveHostScene && !string.Equals(_hostScene, scene, StringComparison.Ordinal))
             {
                 if (now < _nextSceneJumpAt) return;
-                if (_sceneJumps >= MaxSceneJumps)
+                if (_sceneJumps >= MaxSceneJumps || _jumpFailures >= MaxSceneJumps)
                 {
                     _stage = Stage.Done;
-                    SilksongCoopPlugin.LogInfo($"[LateJoin] gave up moving to host room after {_sceneJumps} tries");
+                    SilksongCoopPlugin.LogInfo($"[LateJoin] gave up moving to host room after {_sceneJumps} tries ({_jumpFailures} failed)");
+                    try { CoopChat.ShowSystem(Loc.T("Could not move to the host — cancelled")); } catch { }
                     return;
                 }
                 if (TryJumpToScene(gm, _hostScene))
                 {
+                    _jumpFailures = 0;
                     _nextSceneJumpAt = now + 3f;
                     _nextAttemptAt = now + 2f;
                     return;
                 }
+                _jumpFailures++;
                 _nextSceneJumpAt = now + 1f;
                 return;
             }

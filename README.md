@@ -18,7 +18,7 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.22-beta` / `coopfix40` (2026-12-19, beta prerelease) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.23-beta` / `coopfix41` (2026-12-19, beta prerelease) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
 | Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules (0x5F CoopSignal removed; protocol stays v15) |
 
@@ -53,15 +53,16 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
 ## Status
 
-- Version **4.1.22 / coopfix40**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
-- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2583/2583**,
+- Version **4.1.23 / coopfix41**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2594/2594**,
   BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 50.
-- 4.1.22-beta is a beta build after the 4.1.17 / 4.1.18-beta two-player game (4.1.19-beta + 4.1.20-beta cross-room late-join teleport + chat yes/no confirmation with a 3-minute limit): host-start waiting room
+- 4.1.23-beta is a beta build after the 4.1.17 / 4.1.18-beta two-player game (4.1.19-beta + 4.1.20-beta cross-room late-join teleport + chat yes/no confirmation with a 3-minute limit + review fixes): host-start waiting room
   removed (every player loads its own save), chat command hints and command fixes, shared Act 1
   cutscene fixes, Spectate fixes, late-join teleport to the host, Act 1 story flags at handshake
   and host-open persistent objects announced on room seed. A live session on 4.1.19 is still to be
   played — treat 4.1.17 as the last public release.
-- Beta prerelease: [v4.1.22-beta (coopfix40)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.22-beta);
+- Beta prerelease: [v4.1.23-beta (coopfix41)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.23-beta);
+  previous beta: [v4.1.22-beta (coopfix40)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.22-beta);
   previous beta: [v4.1.21-beta (coopfix39)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.21-beta);
   previous beta: [v4.1.20-beta (coopfix38)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.20-beta);
   previous beta: [v4.1.19-beta (coopfix37)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.19-beta);

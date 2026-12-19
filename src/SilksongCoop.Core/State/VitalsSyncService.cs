@@ -285,7 +285,9 @@ namespace SilksongCoop.Core.State
         {
             lock (_stateLock)
             {
-                LocalSilk = Math.Min(Math.Max(9, SharedMaxSilkSpools), newSilk);
+                // Silk is measured in silk units (9 per spool), not in spool count: never
+                // compare it with SharedMaxSilkSpools. Same lower clamp as OnLocalSilkUsed.
+                LocalSilk = Math.Max(0, newSilk);
             }
             BroadcastCurrentVitals();
         }

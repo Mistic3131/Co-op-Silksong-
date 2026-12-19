@@ -237,7 +237,11 @@ namespace SilksongCoop.Mod.State
                 var session = plugin?.SessionState;
                 if (session?.IsConnected != true)
                 {
-                    if (_holding || _hostGateActive) ResetAll();
+                    // Any leftover fight state (active fight key, synced percent, tracked peers
+                    // or scaled HP) must not survive a disconnect into the next session.
+                    if (_holding || _hostGateActive || !string.IsNullOrEmpty(_activeFightKey) || _hasSyncedPercent ||
+                        Peers.Count > 0 || ScaledHp.Count > 0 || CoopBossFight.IsFightActive)
+                        ResetAll();
                     return;
                 }
 

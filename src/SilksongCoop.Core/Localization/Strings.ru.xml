@@ -315,4 +315,5 @@
   <text key="Moving to the host...">Переносим к хосту...</text>
   <text key="Staying where you are">Остаёмся на месте</text>
   <text key="No answer — move to the host cancelled">Ответа нет — перенос к хосту отменён</text>
-</translations>
+  <text key="Time is up — move to the host cancelled">Время на ответ истекло — перенос к хосту отменён</text>
+  <text key="Could not move to the host — cancelled">Не удалось перенести к хосту — перенос отменён</text></translations>

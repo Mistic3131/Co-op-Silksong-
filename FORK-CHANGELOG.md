@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.23-beta (prerelease) | coopfix41 | 19.12 | code-review fixes: teleport prompt timeout also in the same-frame answer + expired prompt notice ("Time is up..."), "no" cancels an armed move, fade-in restored even after cancel/timeout, all give-up paths report in chat, stale HostScene packets ignored; silk gain clamp fixed; shop enum-int reads + item-name consistency; Bonetown story-skip guard; rescue/boss state cleared on session reset; parser tolerates trailing punctuation |
 | 4.1.22-beta (prerelease) | coopfix40 | 19.12 | the late-join teleport prompt ("Move to the host? Type yes or no in chat") now expires after 3 minutes (`PromptTimeoutSeconds = 180`): no answer in time cancels the move for the rest of the connection — a late "yes" no longer arms it; chat note "No answer — move to the host cancelled"; new connection asks again |
 | 4.1.21-beta (prerelease) | coopfix39 | 19.12 | late-join teleport now asks the guest in chat first ("Move to the host? Type yes or no in chat"): `yes` (да, y, д, 1, +) arms the move, `no` (нет, n, н, 0, -) leaves the guest where it is; the answer is consumed by the mod (not broadcast as chat); reminder every 20 s while pending; `YesNoAnswerParser` in Core |
 | 4.1.20-beta (prerelease) | coopfix38 | 19.12 | late-join teleport to the host now works across rooms: the host announces its scene name (`HostScenePacket` 0x69) on change and every 1.5 s, the guest moves to the host's room through the game's own `BeginSceneTransition` (empty entry gate, fade-in restored on arrival) and lands on safe ground next to the host; same preconditions/timeout as before |
@@ -45,6 +46,47 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.23-beta / coopfix41 (19.12.2026, beta prerelease)
+
+Code review and polish pass over the 4.1.22 tree. Protocol v15 (no new packets). Build
+0 warnings / 0 errors, xUnit 2594/2594, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.23-beta.
+
+Late-join teleport prompt:
+- The 3-minute deadline is now enforced in the chat-input path too (a "yes" typed in the
+  same frame the window ends cannot arm the move): both the Tick and TryHandleChatInput
+  go through ExpirePromptIfDue.
+- After the deadline the guest enters a dedicated PromptExpired stage: a late "yes"/"no"
+  is consumed locally with the notice "Time is up — move to the host cancelled" instead of
+  being broadcast to the partner as chat; the move remains impossible for the connection.
+- While the move is Armed, "no" cancels it ("Staying where you are"); a repeated "yes" is
+  swallowed locally.
+- The fade-in after our own scene jump is restored even if the move was cancelled or timed
+  out while the transition was in flight (previously a black screen until reconnect).
+- Every give-up path (Armed timeout, MaxSceneJumps, repeated scene-jump failures) reports
+  "Could not move to the host — cancelled" in chat; failed jumps are counted separately
+  and throttled.
+- Unreliable HostScene packets are sequence-checked so a reordered old-room announcement
+  cannot throw the guest back; host send failures are throttled to one retry per 1.5 s.
+- YesNoAnswerParser accepts trailing punctuation ("да!", "нет.", "yes?", "no,").
+- Tests: TeleportPrompt_CancelsAfterThreeMinutesWithoutAnswer updated,
+  TeleportPrompt_LateAnswerIsConsumedWithNoticeAndArmedNoCancels, parser cases.
+
+Core / Mod fixes:
+- VitalsSyncService.OnLocalSilkGained compared silk units with the spool count (clamped
+  silk to 9 with 2 spools); now Math.Max(0, newSilk) like OnLocalSilkUsed (test added).
+- ShopHooks reads numeric PlayerData flags through TryReadPlayerInt (PlayerData.GetInt
+  unboxes enums directly and threw on BellhomePaintColours; -9999 sentinel filtered for
+  extra ints too) and only sets ItemName for ToolItem/CollectableItem so a None-kind
+  packet is never rejected by the validator.
+- StorySkipHooks: a running Bonetown cutscene (TrySkipBonetownStory returns false) now
+  stops the Weakness Scene handling for that flag, and the Bonetown path does not run
+  CancelWeaknessForFlag twice for churchKeeperIntro.
+- RebindCoordinator.OnSessionReset clears an unfinished rescue (_rescuing/_heal/_bindDone)
+  even when no local down/watch was active, so AddHealth is not swallowed next session.
+- BossCoopService resets leftover boss-fight state (active key, synced percent, peers,
+  scaled HP, CoopBossFight) whenever the session is not connected.
+- Tests: CodeReviewFixTests (silk gain, shop reads/name, story-skip guard, session reset).
 ## 4.1.22-beta / coopfix40 (19.12.2026, beta prerelease)
 
 Follow-up to 4.1.21-beta: the late-join teleport question has a time limit. Protocol v15

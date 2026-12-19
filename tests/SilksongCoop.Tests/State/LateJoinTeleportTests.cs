@@ -91,7 +91,7 @@ namespace SilksongCoop.Tests
             Assert.Contains("SceneName = hostScene,", file);
             Assert.Contains("EntryGateName = string.Empty,", file);
             Assert.Contains("Visualization = GameManager.SceneLoadVisualizations.Default,", file);
-            Assert.Contains("gm.FadeSceneIn();", file);
+            Assert.Contains("FadeSceneIn();", file);
             Assert.Contains("MaxSceneJumps", file);
             Assert.Contains("hostSceneHash != gm.sceneNameHash", file);
             Assert.Contains("prober.TryFindSafeGround(hostX, hostY, out float safeX, out float safeY)", file);
@@ -125,6 +125,12 @@ namespace SilksongCoop.Tests
         [InlineData("yes please", YesNoAnswer.None)]
         [InlineData("no way!", YesNoAnswer.None)]
         [InlineData("/set bosshp 50", YesNoAnswer.None)]
+        [InlineData("да!", YesNoAnswer.Yes)]
+        [InlineData("нет.", YesNoAnswer.No)]
+        [InlineData("Yes!", YesNoAnswer.Yes)]
+        [InlineData("no?", YesNoAnswer.No)]
+        [InlineData("да,", YesNoAnswer.Yes)]
+        [InlineData("!!!", YesNoAnswer.None)]
         public void YesNoAnswerParser_AcceptsOnlyWholeYesOrNoWords(string text, YesNoAnswer expected)
         {
             Assert.Equal(expected, SilksongCoop.Core.Chat.YesNoAnswerParser.Parse(text));
@@ -146,7 +152,7 @@ namespace SilksongCoop.Tests
             Assert.Contains("Loc.T(\"Staying where you are\")", file);
             Assert.Contains("PromptReminderSeconds", file);
             // The automatic move no longer happens without the answer: a declined guest stays.
-            Assert.Contains("if (_stage == Stage.Done) return;", file);
+            Assert.Contains("if (_stage == Stage.Done || _stage == Stage.PromptExpired) return;", file);
 
             string chat = ReadRepoFile("src/SilksongCoop.Mod/Services/ChatService.cs");
             Assert.Contains("if (SilksongCoop.Mod.State.LateJoinTeleport.TryHandleChatInput(text))", chat);
@@ -160,13 +166,48 @@ namespace SilksongCoop.Tests
             Assert.Contains("private const float PromptTimeoutSeconds = 180f;", file);
             Assert.Contains("private static float _promptStartedAt = -100f;", file);
             Assert.Contains("_promptStartedAt = now;", file);
-            Assert.Contains("if (_stage == Stage.PromptPending && Time.unscaledTime - _promptStartedAt >= PromptTimeoutSeconds)", file);
+            Assert.Contains("private static bool ExpirePromptIfDue(bool announce)", file);
+            Assert.Contains("if (Time.unscaledTime - _promptStartedAt < PromptTimeoutSeconds) return false;", file);
+            Assert.Contains("_stage = Stage.PromptExpired;", file);
             Assert.Contains("no answer in 3 minutes — move to host cancelled", file);
             Assert.Contains("Loc.T(\"No answer — move to the host cancelled\")", file);
-            // A late answer after the timeout cannot arm the move: answers are only accepted
-            // while the prompt is still pending, and Done is final for this connection.
-            Assert.Contains("if (_stage != Stage.PromptPending) return false;", file);
-            Assert.Contains("if (_stage == Stage.Done) return;", file);
+            // The deadline is also enforced when the answer is typed in the same frame the
+            // window ends (TryHandleChatInput calls ExpirePromptIfDue before accepting).
+            Assert.Contains("if (_stage == Stage.PromptPending) ExpirePromptIfDue(announce: false);", file);
+            // A late answer after the timeout cannot arm the move: PromptExpired is consumed
+            // locally with a notice and the Pump stops in Done/PromptExpired.
+            Assert.Contains("if (_stage == Stage.PromptExpired)", file);
+            Assert.Contains("Time is up — move to the host cancelled", file);
+            Assert.Contains("if (_stage == Stage.Done || _stage == Stage.PromptExpired) return;", file);
+        }
+
+        [Fact]
+        public void TeleportPrompt_LateAnswerIsConsumedWithNoticeAndArmedNoCancels()
+        {
+            string file = ReadRepoFile("src/SilksongCoop.Mod/State/LateJoinTeleport.cs");
+            // A guest who writes "yes" after the window sees a local notice, nothing is armed.
+            int expiredBranch = file.IndexOf("if (_stage == Stage.PromptExpired)", StringComparison.Ordinal);
+            int armedBranch = file.IndexOf("if (_stage == Stage.Armed)", expiredBranch, StringComparison.Ordinal);
+            Assert.True(expiredBranch > 0 && armedBranch > expiredBranch);
+            string between = file.Substring(expiredBranch, armedBranch - expiredBranch);
+            Assert.Contains("Loc.T(\"Time is up — move to the host cancelled\")", between);
+            Assert.Contains("return true;", between);
+            Assert.DoesNotContain("Stage.Armed", between);
+            // While the move is under way "no" cancels it and "yes" is ignored silently.
+            string armed = file.Substring(armedBranch, Math.Min(700, file.Length - armedBranch));
+            Assert.Contains("Answer.No", armed);
+            Assert.Contains("guest cancelled the move to the host", armed);
+            // Fade-in is restored even if the move was cancelled while the room was loading.
+            int fade = file.IndexOf("if (_fadeInPending)", StringComparison.Ordinal);
+            int doneGate = file.IndexOf("if (_stage == Stage.Done || _stage == Stage.PromptExpired) return;", StringComparison.Ordinal);
+            Assert.True(fade > 0 && doneGate > fade, "frames fade-in recovery must run before the Done/PromptExpired gate");
+            // Out-of-order HostScene packets are ignored, and every give-up path tells the guest.
+            Assert.Contains("unchecked((int)(packet.Header.TickSequence - _lastHostSceneSeq)) <= 0", file);
+            Assert.Contains("Could not move to the host — cancelled", file);
+            Assert.Contains("_jumpFailures >= MaxSceneJumps", file);
+            string strings = ReadRepoFile("src/SilksongCoop.Core/Localization/Strings.ru.xml");
+            Assert.Contains("key=\"Time is up — move to the host cancelled\"", strings);
+            Assert.Contains("key=\"Could not move to the host — cancelled\"", strings);
         }
 
         private static string ReadRepoFile(string relativePath)

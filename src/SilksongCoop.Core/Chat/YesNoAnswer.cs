@@ -23,6 +23,8 @@ namespace SilksongCoop.Core.Chat
         {
             if (string.IsNullOrWhiteSpace(raw)) return YesNoAnswer.None;
             string text = raw!.Trim().ToLowerInvariant();
+            // Tolerate trailing punctuation ("да!", "нет.", "yes?"): people type it in chat.
+            text = text.TrimEnd('.', ',', '!', '?', '…', ')', ';', ':', '"');
             switch (text)
             {
                 case "yes":
