@@ -581,9 +581,11 @@ namespace SilksongCoop.Mod.State
         }
 
         /// <summary>
-        /// Turns the game's hero-corpse prefab clone into a look-only copy: gameplay
-        /// behaviours (FSMs, hit responders, sounds) and colliders are disabled, the visual
-        /// tk2d sprite/animation components stay enabled and the plain "Normal" look is shown.
+        /// Turns the game's hero-corpse prefab clone into a look-only copy (same recipe as
+        /// RebindLook.CopyCocoon): gameplay behaviours (FSMs, hit responders, audio), colliders,
+        /// rigidbodies and particle systems are removed while the clone is still inactive,
+        /// only transforms, renderers, tk2d sprites/animators and Animator stay, and the plain
+        /// "Normal" look is shown.
         /// </summary>
         private static void PrepareLookOnly(GameObject root)
         {
@@ -602,43 +604,43 @@ namespace SilksongCoop.Mod.State
             }
             catch { /* appearance layout may differ; the default look stays */ }
 
-            foreach (var mb in root.GetComponentsInChildren<MonoBehaviour>(true))
+            foreach (var component in root.GetComponentsInChildren<Component>(true))
             {
-                if (mb == null) continue;
-                if (mb is tk2dSprite || mb is tk2dSpriteAnimator)
-                {
-                    mb.enabled = true;
-                    continue;
-                }
-                mb.enabled = false;
+                if (component == null || IsKeptVisualComponent(component)) continue;
+                UnityEngine.Object.DestroyImmediate(component);
             }
-            foreach (var rb in root.GetComponentsInChildren<Rigidbody2D>(true))
-                if (rb != null) rb.simulated = false;
-            foreach (var col in root.GetComponentsInChildren<Collider2D>(true))
-                if (col != null) col.enabled = false;
+        }
+
+        private static bool IsKeptVisualComponent(Component c) =>
+            c is Transform or MeshFilter or tk2dBaseSprite or tk2dSpriteAnimator or Animator ||
+            (c is Renderer && c.GetType().Name != "ParticleSystemRenderer");
+
+        private static HeroCorpseMarker? ResolveMarker(WalletCocoonEntry entry)
+        {
+            if (string.IsNullOrEmpty(entry.MarkerGuid)) return null;
+            try
+            {
+                var bytes = Convert.FromBase64String(entry.MarkerGuid);
+                return HeroCorpseMarker.GetByGuid(bytes);
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static void PlaceAt(GameObject cocoon, WalletCocoonEntry entry)
         {
             if (cocoon == null) return;
-            Vector2 pos = ResolvePosition(entry);
+            var marker = ResolveMarker(entry);
+            Vector2 pos = marker != null ? (Vector2)marker.transform.position : new Vector2(entry.X, entry.Y);
             var t = cocoon.transform;
             t.position = new Vector3(pos.x, pos.y, t.position.z);
-        }
-
-        private static Vector2 ResolvePosition(WalletCocoonEntry entry)
-        {
-            if (!string.IsNullOrEmpty(entry.MarkerGuid))
-            {
-                try
-                {
-                    var bytes = Convert.FromBase64String(entry.MarkerGuid);
-                    var marker = HeroCorpseMarker.GetByGuid(bytes);
-                    if (marker != null) return marker.Position;
-                }
-                catch { /* fall back to the sent position */ }
-            }
-            return new Vector2(entry.X, entry.Y);
+            // The game's own cocoon follows the marker (HeroCorpseMarkerFollow copies the
+            // marker's transform position and rotation — not marker.Position, which adds
+            // cocoonOffset), so the replica mirrors that to sit exactly where the vanilla
+            // cocoon sits in the owner's game.
+            if (marker != null) t.rotation = marker.transform.rotation;
         }
 
         private static void RemoveVisual(Guid cocoonId)

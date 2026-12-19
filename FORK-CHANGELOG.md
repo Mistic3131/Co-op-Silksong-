@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.25-beta (prerelease) | coopfix43 | 19.12 | live-test fixes: room jump finishes the hero entry after the empty-gate transition (no stuck EXITING_SCENE: input, camera, FULL_DAMAGE/isInvincible and silk audio restored); revive-at-partner/bench reset FULL_DAMAGE, remove leftover death burst (HeroDeathSequence), invulnerability watchdogs; cocoon replica stripped like RebindLook and placed at marker.transform (position/rotation) |
 | 4.1.24-beta (prerelease) | coopfix42 | 19.12 | wallet cocoons: catch-up Spawn accepted from any peer when the Owner is in the session, existing local cocoon adopted+announced on connect, catch-up waits for currency sharing, Spawn validated before send, break announced for the "Return Cocoon" item too (no ghost replica / no double credit); PoolAfterDeath never negative |
 | 4.1.23-beta (prerelease) | coopfix41 | 19.12 | code-review fixes: teleport prompt timeout also in the same-frame answer + expired prompt notice ("Time is up..."), "no" cancels an armed move, fade-in restored even after cancel/timeout, all give-up paths report in chat, stale HostScene packets ignored; silk gain clamp fixed; shop enum-int reads + item-name consistency; Bonetown story-skip guard; rescue/boss state cleared on session reset; parser tolerates trailing punctuation |
 | 4.1.22-beta (prerelease) | coopfix40 | 19.12 | the late-join teleport prompt ("Move to the host? Type yes or no in chat") now expires after 3 minutes (`PromptTimeoutSeconds = 180`): no answer in time cancels the move for the rest of the connection — a late "yes" no longer arms it; chat note "No answer — move to the host cancelled"; new connection asks again |
@@ -47,6 +48,52 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
 
+## 4.1.25-beta / coopfix43 (19.12.2026, beta prerelease)
+
+Live-test fixes after the 4.1.24 two-client run. Protocol v15 (no new packets).
+Build 0 warnings / 0 errors, xUnit 2602/2602, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.25-beta.
+
+Room jump (LateJoinTeleport):
+- The jump to the host's room uses an empty EntryGateName; GameManager.EnterHero() then
+  takes its "no gate" branch, which calls only GameManager.FinishedEnteringScene() and
+  never HeroController.FinishedEnteringScene(). The hero stayed in HeroTransitionState.
+  EXITING_SCENE with cState.transitioning = true, DamageMode.NO_DAMAGE
+  (playerData.isInvincible = true), no input, camera not positioned and SilkSpool audio
+  stopped by BeginSceneTransition — off-screen and frozen (and invulnerable, no sounds).
+- After the room has loaded (same place where FadeSceneIn is issued) the mod now completes
+  the hero's own entry: SendHeroInPosition(false) -> FinishedEnteringScene(true,false) ->
+  SilkSpool.ResumeSilkAudio() -> hero.UnPause() if paused, before the fade-in. Input,
+  camera positioning, FULL_DAMAGE and audio come back, and the placement next to the host
+  (ground prober) runs on the next tick.
+
+Revive-at-partner / freed cocoon:
+- TryReviveAtPartner now resets DamageMode.FULL_DAMAGE after spectator mode's NO_DAMAGE;
+  Respawn() clears playerData.isInvincible but not the damage mode field.
+- ReviveInvulnerabilityRoutine always restores invulnerable = false, recoiling = false and
+  DamageMode.FULL_DAMAGE in a finally block, and a watchdog in Update() clears a stuck
+  revive invulnerability window (flag set, routine lost) after duration + 3 s.
+- RebindCoordinator.StartInvulnerable has its own watchdog: if the game's Invulnerable()
+  coroutine on the hero is lost (hero reloaded mid-window) so cState.invulnerable stays
+  true and hazardInvulnRoutine non-null, it clears the flag, stops InvulnerablePulse and
+  nulls hazardInvulnRoutine once INVUL_TIME + 3 s passed.
+- OnBenchRespawnCompleted restores FULL_DAMAGE and unpauses hero audio as well; Restore
+  (freed) unpauses hero audio if paused.
+- Leftover death burst: HeroController.Die() spawns heroDeathPrefab (HeroDeathSequence),
+  which normally disappears with the scene reload; an in-room revive/Respawn does not
+  unload the room. DestroyLeftoverDeathEffects() removes all HeroDeathSequence objects
+  after Respawn (revive at partner), on bench respawn completion and on Rebind Restore —
+  no more frozen white/yellow "slash" effect at the death spot.
+
+Wallet cocoon replica:
+- PrepareLookOnly now strips the clone like RebindLook.CopyCocoon (DestroyImmediate of
+  every component except Transform, MeshFilter, tk2dBaseSprite, tk2dSpriteAnimator,
+  Animator and non-particle Renderers) instead of only disabling MonoBehaviours.
+- Position/rotation: the replica is placed at marker.transform.position and takes the
+  marker's rotation (as HeroCorpseMarkerFollow does for the game's own cocoon) instead of
+  marker.Position, which adds cocoonOffset.
+
+Tests: new LiveTestFixTests (source guards for all four areas); xUnit 2602/2602.
 ## 4.1.24-beta / coopfix42 (19.12.2026, beta prerelease)
 
 Shared wallet cocoon visibility and break-flow fixes. Protocol v15 (no new packets).

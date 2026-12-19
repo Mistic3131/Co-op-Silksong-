@@ -32,6 +32,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         private readonly SpectatorState _spectator = new SpectatorState();
         private bool _reviveInvulnerabilityActive;
+        private float _reviveInvulnerabilityDeadline = -1f;
         private int _teamWipeInProgress;
         private bool _insidePlayerDeadHook;
         private bool _spectatorCameraFollow = true;
@@ -104,6 +105,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void Update()
         {
+            TickReviveInvulnerabilityWatchdog();
             try
             {
                 var session = _sessionService.SessionState;
@@ -397,6 +399,10 @@ namespace SilksongCoop.Mod.Coordinators
                 RestoreSpectatorComponents();
 
                 _spectator.IsActive = false;
+                // Spectator mode held the hero with DamageMode.NO_DAMAGE (playerData.isInvincible):
+                // Respawn() clears isInvincible but not the damage mode, so restore FULL_DAMAGE
+                // here; the timed revive invulnerability below then applies HAZARD_ONLY itself.
+                try { hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE); } catch { }
                 hero.cState.dead = false;
                 hero.cState.hazardDeath = false;
                 hero.cState.recoiling = false;
@@ -490,7 +496,16 @@ namespace SilksongCoop.Mod.Coordinators
                 catch { }
                 try { hero.StartAnimationControlToIdle(); } catch { }
                 try { hero.heroBox?.HeroBoxNormal(); } catch { }
+                try { hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE); } catch { }
+                try
+                {
+                    if (hero.cState != null && hero.cState.isPaused) hero.UnPause();
+                }
+                catch { }
             }
+            // Respawn does not unload the room: the game's death burst prefab (heroDeathPrefab)
+            // spawned by Die() would stay frozen where the player died. Remove it now.
+            DestroyLeftoverDeathEffects();
 
             // A death fade (or an aborted scene transition) can leave the screen fader
             // black; bring the picture back for an in-room revive that never reloads a scene.
@@ -632,7 +647,14 @@ namespace SilksongCoop.Mod.Coordinators
                     hero.cState.hazardDeath = false;
                     try { hero.cState.hazardRespawning = false; } catch { }
                     try { hero.RemoveLockStates(GlobalEnums.HeroLockStates.All); } catch { }
+                    try { hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE); } catch { }
+                    try
+                    {
+                        if (hero.cState.isPaused) hero.UnPause();
+                    }
+                    catch { }
                 }
+                DestroyLeftoverDeathEffects();
 
                 var pd = PlayerData.instance;
                 if (pd != null)
@@ -649,20 +671,21 @@ namespace SilksongCoop.Mod.Coordinators
         private IEnumerator ReviveInvulnerabilityRoutine(HeroController hero, float duration)
         {
             _reviveInvulnerabilityActive = true;
-            hero.SetDamageMode(GlobalEnums.DamageMode.HAZARD_ONLY);
-            hero.cState.invulnerable = true;
-            var pulse = hero.GetComponent<InvulnerablePulse>();
+            _reviveInvulnerabilityDeadline = Time.unscaledTime + Math.Max(0f, duration) + 3f;
             try
             {
-                pulse?.StartInvulnerablePulse();
-            }
-            catch (Exception ex)
-            {
-                SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to start invulnerable pulse: {ex.Message}");
-            }
+                hero.SetDamageMode(GlobalEnums.DamageMode.HAZARD_ONLY);
+                hero.cState.invulnerable = true;
+                var pulse = hero.GetComponent<InvulnerablePulse>();
+                try
+                {
+                    pulse?.StartInvulnerablePulse();
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to start invulnerable pulse: {ex.Message}");
+                }
 
-            try
-            {
                 float elapsed = 0f;
                 while (elapsed < duration)
                 {
@@ -675,22 +698,80 @@ namespace SilksongCoop.Mod.Coordinators
             finally
             {
                 _reviveInvulnerabilityActive = false;
+                _reviveInvulnerabilityDeadline = -1f;
+                // Always restore the damage mode and the flag, even if the routine was stopped
+                // early (yield break, coroutine disposed, exception): otherwise the revived
+                // player stays invulnerable with HAZARD_ONLY/NO_DAMAGE for the rest of the
+                // session.
+                if (hero != null && hero.gameObject != null)
+                {
+                    try { hero.GetComponent<InvulnerablePulse>()?.StopInvulnerablePulse(); } catch { }
+                    try
+                    {
+                        if (hero.cState != null)
+                        {
+                            hero.cState.invulnerable = false;
+                            hero.cState.recoiling = false;
+                        }
+                    }
+                    catch { }
+                    try { hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE); } catch { }
+                }
             }
+        }
 
-            if (hero == null || hero.gameObject == null) yield break;
-
+        /// <summary>
+        /// Safety net: if the timed revive invulnerability routine was lost while the flag
+        /// stayed set, restore full damage once its duration plus a margin has passed.
+        /// </summary>
+        private void TickReviveInvulnerabilityWatchdog()
+        {
+            if (!_reviveInvulnerabilityActive) return;
+            if (Time.unscaledTime < _reviveInvulnerabilityDeadline) return;
+            _reviveInvulnerabilityActive = false;
+            _reviveInvulnerabilityDeadline = -1f;
             try
             {
-                pulse?.StopInvulnerablePulse();
+                var hero = HeroController.SilentInstance;
+                if (hero == null || hero.gameObject == null) return;
+                try { hero.GetComponent<InvulnerablePulse>()?.StopInvulnerablePulse(); } catch { }
+                if (hero.cState != null)
+                {
+                    hero.cState.invulnerable = false;
+                    hero.cState.recoiling = false;
+                }
+                hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
+                SilksongCoopPlugin.LogInfo("[ReviveCoordinator] cleared a stuck revive invulnerability window");
             }
             catch (Exception ex)
             {
-                SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to stop invulnerable pulse: {ex.Message}");
+                SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] revive invulnerability watchdog error: {ex.Message}");
             }
+        }
 
-            hero.cState.invulnerable = false;
-            hero.cState.recoiling = false;
-            hero.SetDamageMode(GlobalEnums.DamageMode.FULL_DAMAGE);
+        /// <summary>
+        /// Destroys the game's death burst prefab(s) spawned by HeroController.Die() that are
+        /// still in the loaded scene. A normal bench respawn reloads the scene and removes them;
+        /// an in-room revive (revive at partner / freed cocoon) does not, leaving a frozen
+        /// white/yellow slash-like effect at the death spot forever.
+        /// </summary>
+        internal static void DestroyLeftoverDeathEffects()
+        {
+            try
+            {
+                var effects = UnityEngine.Object.FindObjectsByType<HeroDeathSequence>(
+                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                for (int i = 0; i < effects.Length; i++)
+                {
+                    var effect = effects[i];
+                    if (effect != null && effect.gameObject != null)
+                        UnityEngine.Object.Destroy(effect.gameObject);
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] DestroyLeftoverDeathEffects error: {ex.Message}");
+            }
         }
     }
 }

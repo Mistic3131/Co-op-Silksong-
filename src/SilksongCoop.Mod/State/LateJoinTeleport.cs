@@ -1,5 +1,6 @@
 using System;
 using GlobalEnums;
+using HarmonyLib;
 using SilksongCoop.Core.Chat;
 using SilksongCoop.Core.Localization;
 using SilksongCoop.Core.Networking;
@@ -324,6 +325,11 @@ namespace SilksongCoop.Mod.State
                     string fadeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
                     if (string.Equals(_jumpScene, fadeScene, StringComparison.Ordinal))
                     {
+                        // The empty entry gate made GameManager.EnterHero() take its "no gate"
+                        // branch (only GameManager.FinishedEnteringScene, never the hero's own):
+                        // finish the hero's entry first, otherwise it stays in EXITING_SCENE —
+                        // no input, NO_DAMAGE (invulnerable), camera not positioned, silk audio off.
+                        CompleteHeroEntryAfterJump();
                         try { fadeGm.FadeSceneIn(); } catch { }
                         _fadeInPending = false;
                     }
@@ -460,6 +466,56 @@ namespace SilksongCoop.Mod.State
             _stage = Stage.Done;
             SilksongCoopPlugin.LogInfo($"[LateJoin] moved guest to host at ({safeX:F1}, {safeY:F1}) in {scene} (host at {hostX:F1}, {hostY:F1})");
             try { CoopChat.ShowSystem(Loc.T("Moved to the host")); } catch { }
+        }
+
+        /// <summary>
+        /// Finishes the hero's own scene entry after our empty-gate jump. GameManager.EnterHero()
+        /// skips HeroController.EnterScene() when the entry gate name is empty, so without this
+        /// the hero stays in HeroTransitionState.EXITING_SCENE with cState.transitioning = true,
+        /// DamageMode.NO_DAMAGE (playerData.isInvincible = true), no input and SilkSpool audio
+        /// stopped by BeginSceneTransition. Reproduces the tail of the game's EnterScene:
+        /// SendHeroInPosition() (camera/hero-in-position events), FinishedEnteringScene()
+        /// (restores transition state, FULL_DAMAGE, AcceptInput, hazard respawn, game state)
+        /// and ResumeSilkAudio().
+        /// </summary>
+        private static void CompleteHeroEntryAfterJump()
+        {
+            try
+            {
+                var hero = HeroController.SilentInstance;
+                if (hero == null || hero.cState == null) return;
+                if (!hero.cState.transitioning && !hero.cState.isPaused) return;
+                try
+                {
+                    AccessTools.Method(typeof(HeroController), "SendHeroInPosition", new[] { typeof(bool) })
+                        ?.Invoke(hero, new object[] { false });
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[LateJoin] SendHeroInPosition after jump failed: {ex.Message}");
+                }
+                try
+                {
+                    AccessTools.Method(typeof(HeroController), "FinishedEnteringScene", new[] { typeof(bool), typeof(bool) })
+                        ?.Invoke(hero, new object[] { true, false });
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[LateJoin] FinishedEnteringScene after jump failed: {ex.Message}");
+                }
+                try { SilkSpool.ResumeSilkAudio(); } catch { }
+                try
+                {
+                    if (hero.cState.isPaused) hero.UnPause();
+                }
+                catch { }
+                SilksongCoopPlugin.LogInfo(
+                    $"[LateJoin] completed hero entry after the room jump (transitioning={hero.cState.transitioning}, acceptingInput={hero.acceptingInput})");
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[LateJoin] CompleteHeroEntryAfterJump error: {ex.Message}");
+            }
         }
 
         /// <summary>

@@ -71,6 +71,8 @@ namespace SilksongCoop.Mod.Coordinators
         private static bool _takesDeathBypass;
         private static int _lastHitFrame = -1;
         private static bool _lastWasHazard;
+        private static HeroController? _invulnWatchdogHero;
+        private static float _invulnWatchdogUntil;
 
         // When the local hero was last put back in play after a down (seconds, unscaled).
         // A lethal death call inside the short grace after it is swallowed instead of
@@ -504,6 +506,7 @@ namespace SilksongCoop.Mod.Coordinators
 
         public void Update()
         {
+            TickInvulnerabilityWatchdog();
             try
             {
                 var session = _sessionService.SessionState;
@@ -1320,6 +1323,12 @@ namespace SilksongCoop.Mod.Coordinators
             if (hero != null && hero.gameObject != null)
             {
                 RestoreHeroVisuals(hero);
+                ReviveLifecycleCoordinator.DestroyLeftoverDeathEffects();
+                try
+                {
+                    if (hero.cState != null && hero.cState.isPaused) hero.UnPause();
+                }
+                catch { }
                 // Always alive with at least one mask (Freed/Ended/Risen alike): a hero
                 // restored at 0 health is caught by the death catch on the next frame,
                 // which hid the cocoon only for a moment and brought it straight back.
@@ -1350,12 +1359,49 @@ namespace SilksongCoop.Mod.Coordinators
             try
             {
                 if (hero != null)
+                {
                     AccessTools.Method(typeof(HeroController), "StartInvulnerable")?
                         .Invoke(hero, new object[] { hero.INVUL_TIME });
+                    _invulnWatchdogHero = hero;
+                    _invulnWatchdogUntil = Time.unscaledTime + Math.Max(1f, hero.INVUL_TIME) + 3f;
+                }
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[Rebind] StartInvulnerable error: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Safety net for the game's own Invulnerable() coroutine started by StartInvulnerable:
+        /// if it is lost (hero reloaded mid-window), cState.invulnerable stays true and
+        /// hazardInvulnRoutine non-null forever, so the restored hero never takes damage again.
+        /// Once the window's duration plus a generous margin has passed, clear the stuck flag.
+        /// </summary>
+        private static void TickInvulnerabilityWatchdog()
+        {
+            if (_invulnWatchdogHero == null) return;
+            if (Time.unscaledTime < _invulnWatchdogUntil) return;
+            var hero = _invulnWatchdogHero;
+            _invulnWatchdogHero = null;
+            try
+            {
+                if (hero == null || hero.gameObject == null || hero.cState == null) return;
+                if (!hero.cState.invulnerable) return;
+                hero.cState.invulnerable = false;
+                hero.cState.recoiling = false;
+                try { hero.GetComponent<InvulnerablePulse>()?.StopInvulnerablePulse(); } catch { }
+                try
+                {
+                    var field = AccessTools.Field(typeof(HeroController), "hazardInvulnRoutine");
+                    if (field != null && field.GetValue(hero) != null) field.SetValue(hero, null);
+                }
+                catch { }
+                SilksongCoopPlugin.LogInfo("[Rebind] cleared a stuck invulnerability window after restore");
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Rebind] invulnerability watchdog error: {ex.Message}");
             }
         }
 
