@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using HarmonyLib;
 using HutongGames.PlayMaker;
 using HutongGames.PlayMaker.Actions;
+using SilksongCoop.Core.Protocol.Packets;
 using SilksongCoop.Mod.State;
 using UnityEngine;
 
@@ -42,6 +43,83 @@ namespace SilksongCoop.Mod.Hooks
             public int Previous;
             public ulong Source;
             public Fsm? Fsm;
+        }
+
+        /// <summary>
+        /// A heart/silk piece pickup starts after this input-blocker action. When a piece with
+        /// the same persistent object key was already collected (by the partner), the object is
+        /// consumed locally instead of letting this player pick it a second time: the piece is
+        /// marked collected and saved, broadcast, and the pickup object is switched off while
+        /// the input blocker is skipped so the hero keeps control.
+        /// </summary>
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(AddHeroInputBlocker), nameof(AddHeroInputBlocker.OnEnter))]
+        internal static bool PrefixAddHeroInputBlocker(AddHeroInputBlocker __instance)
+        {
+            try
+            {
+                if (RemoteApplyScope.IsActive) return true;
+                var blocker = __instance.Blocker?.GetSafe(__instance);
+                if (blocker == null) return true;
+                var persistent = blocker.GetComponent<PersistentBoolItem>() ?? blocker.GetComponentInParent<PersistentBoolItem>();
+                if (persistent == null) return true;
+                ulong key = WorldObjectKey.ComputePersistent(persistent.GetSceneName(), persistent.GetId(), 0x46524147);
+                var coordinator = SilksongCoopPlugin.Instance?.InventoryCoordinator;
+                if (key == 0 || coordinator == null || !coordinator.IsFragmentKeyCollected(key)) return true;
+
+                using (RemoteApplyScope.Begin())
+                {
+                    persistent.SetValueOverride(true);
+                    persistent.SaveState();
+                }
+                SilksongCoopPlugin.Instance?.EnemySync?.OnLocalPersistentState(
+                    persistent.GetSceneName(), persistent.GetId(), PersistentValueType.Bool, 1);
+                var owner = __instance.Owner != null ? __instance.Owner : blocker;
+                if (owner != null) owner.SetActive(false);
+                SilksongCoopPlugin.LogInfo(
+                    $"[FragmentHooks] Duplicate pickup blocked: '{persistent.GetId()}' is already collected");
+                return false;
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[FragmentHooks] AddHeroInputBlocker prefix error: {ex.Message}");
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Consumes the saved world object behind an arrived keyed fragment: marks it collected
+        /// (persist + broadcast) and switches the object off when it is active in this room.
+        /// </summary>
+        internal static void ConsumeFragmentPickupInScene(ulong key)
+        {
+            try
+            {
+                var plugin = SilksongCoopPlugin.Instance;
+                var enemySync = plugin?.EnemySync;
+                if (enemySync == null || key == 0) return;
+                var items = UnityEngine.Object.FindObjectsByType<PersistentBoolItem>(
+                    FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                for (int i = 0; i < items.Length; i++)
+                {
+                    var item = items[i];
+                    if (item == null) continue;
+                    if (WorldObjectKey.ComputePersistent(item.GetSceneName(), item.GetId(), 0x46524147) != key) continue;
+                    if (item.GetCurrentValue()) continue;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        item.SetValueOverride(true);
+                        item.SaveState();
+                    }
+                    enemySync.OnLocalPersistentState(item.GetSceneName(), item.GetId(), PersistentValueType.Bool, 1);
+                    try { item.gameObject.SetActive(false); } catch { }
+                    SilksongCoopPlugin.LogInfo($"[Fragments] Consumed partner's piece object '{item.GetId()}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[Fragments] Could not consume fragment pickup: {ex.Message}");
+            }
         }
 
         [HarmonyPrefix]

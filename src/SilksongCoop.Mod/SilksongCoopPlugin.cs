@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // SilksongCoopPlugin.cs - Main BepInEx plugin entry point for Silksong Co-op.
 // Coordinates session state, networking transports, vitals and inventory
 // synchronization, spectator & death lifecycle, and remote player cloning.
@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.29";
+        public const string PluginVersion = "4.1.30";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>
@@ -205,7 +205,7 @@ namespace SilksongCoop.Mod
 
         // BUG-A1: true while the mod itself disabled the hero's physics (EnterSpectatorMode).
         // The game's bench-respawn flow never restores OUR disables, so OnBenchRespawnCompleted
-        // must undo them — otherwise the hero falls through geometry with no input.
+        // must undo them вЂ” otherwise the hero falls through geometry with no input.
         // One source of truth: the state owned by ReviveLifecycleCoordinator (a second copy
         // here was never written and made every Spectator.IsActive check silently false).
         private readonly Services.SpectatorState _spectatorFallback = new Services.SpectatorState();
@@ -821,7 +821,7 @@ namespace SilksongCoop.Mod
                 if (!respawnSpectator)
                 {
                     // Leaving the save from a spectator / rebind watch: the death lifecycle must
-                    // not stay in Spectating/RespawningAtPartner with no peers — its countdown
+                    // not stay in Spectating/RespawningAtPartner with no peers вЂ” its countdown
                     // would later fire a revive (or teleport the hero) outside the session.
                     DeathCoordinator?.AbandonForSessionEnd();
                 }
@@ -1499,7 +1499,7 @@ namespace SilksongCoop.Mod
                     _desyncHandler = null;
                 }
 
-                // BUG-C3: dispose BOTH transports — previously only the active one was
+                // BUG-C3: dispose BOTH transports вЂ” previously only the active one was
                 // disconnected, so a Steam session leaked the UDP socket and held port
                 // 7777 until the game process exited.
                 UdpTransport?.Dispose();

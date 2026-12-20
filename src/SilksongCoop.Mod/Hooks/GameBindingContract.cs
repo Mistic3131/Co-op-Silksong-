@@ -52,6 +52,8 @@ namespace SilksongCoop.Mod.Hooks
             new(Vitals, "HeroController", "TakeDamage", "void(UnityEngine.GameObject,GlobalEnums.CollisionSide,int,GlobalEnums.HazardType,GlobalEnums.DamagePropertyFlags,bool)", true, "HeroVitalsHooks.PostfixTakeDamage"),
             new(Vitals, "HeroController", "TakeSilk", "void(int,SilkSpool+SilkTakeSource)", true, "HeroVitalsHooks.PostfixTakeSilk"),
             new(Vitals, "HeroController", "AddHealth", "void(int)", true, "HeroVitalsHooks.PostfixAddHealth"),
+            new(Vitals, "HeroController", "AddSilk", "void(int,bool,SilkSpool+SilkAddSource,bool)", true, "HeroVitalsHooks.PostfixAddSilk"),
+            new(Vitals, "PlayerData", "MaxHealth", "void()", true, "HeroVitalsHooks.PostfixMaxHealth"),
 
             new(Death, "GameManager", "PlayerDead", "System.Collections.IEnumerator(float)", true, "DeathHooks.PrefixPlayerDead"),
             new(Death, "GameManager", "ReadyForRespawn", "void(bool)", true, "DeathHooks.PostfixReadyForRespawn"),
@@ -109,6 +111,8 @@ namespace SilksongCoop.Mod.Hooks
                 "WorldSyncHooks.PrefixSpawnCurrency", "WorldSyncHooks.PostfixSpawnCurrency"),
             new(OptionalHooks, "HealthManager", "SpawnItemDrop", "void(SavedItem,int,CollectableItemPickup,UnityEngine.Transform,int)", true,
                 "WorldSyncHooks.PrefixSpawnItemDrop", "WorldSyncHooks.PostfixSpawnItemDrop"),
+            new(OptionalHooks, "HutongGames.PlayMaker.Actions.AddHeroInputBlocker", "OnEnter", "void()", true,
+                "FragmentHooks.PrefixAddHeroInputBlocker"),
             new(OptionalHooks, "CollectableItemManager", "InternalAddItem", "void(CollectableItem,int)", true,
                 "CollectableHooks.PostfixCollectableStackChanged"),
             new(OptionalHooks, "CollectableItemManager", "InternalRemoveItem", "void(CollectableItem,int)", true,

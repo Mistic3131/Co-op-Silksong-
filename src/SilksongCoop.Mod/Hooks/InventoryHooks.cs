@@ -170,6 +170,8 @@ namespace SilksongCoop.Mod.Hooks
                 ItemCategory category;
                 if (IsSharedAbilityBool(boolName!) || SharedSaveBoolPolicy.IsMapBool(boolName))
                     category = ItemCategory.Ability;
+                else if (SharedSaveBoolPolicy.IsAllowed(boolName!, ItemCategory.KeyItem))
+                    category = ItemCategory.KeyItem;
                 else if (SharedDialogueFlagPolicy.IsAllowed(boolName))
                     category = ItemCategory.Dialogue;
                 else

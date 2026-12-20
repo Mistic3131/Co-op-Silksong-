@@ -392,6 +392,7 @@ namespace SilksongCoop.Mod.State
             _appliedPersistentRevisions.Clear();
             ClearWorldObjectCaches();
             ClearCosmeticHistory();
+            ClearReplayableLeverRecords();
             ClearBattleSceneSyncState();
             ClearBossPhaseSyncState();
             _boolItems = null;

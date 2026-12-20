@@ -219,6 +219,22 @@ namespace SilksongCoop.Mod.Hooks
             OnLocalLeverInertChanged(__instance, value, withAnim: true);
         }
 
+        /// <summary>
+        /// Lever.SetActivated(bool fromStart) is the scripted activation path (FSM / UnityEvent,
+        /// e.g. the Greymoor levers driven by SetActivated): the lever opens its unlockables and
+        /// sends "ACTIVATE" to its FSM gates instead of the hit path. A nail hit sets the
+        /// private activated flag directly and is broadcast by PostfixLeverHit instead.
+        /// </summary>
+        public static void PostfixLeverSetActivated(Lever __instance, bool fromStart)
+        {
+            if (__instance == null || RemoteApplyScope.IsActive) return;
+            // fromStart == true is the persistent-item scene-load restore, not a player action.
+            if (fromStart) return;
+            if (_leverHitDepth > 0 || _joinedLeversCallDepth > 0) return;
+            SilksongCoopPlugin.Instance?.EnemySync?.OnLocalLeverStateEvent(
+                __instance.transform, WorldEventPacket.LeverSetActivatedRevision);
+        }
+
         private static void OnLocalLeverInertChanged(Lever? lever, bool value, bool withAnim)
         {
             if (lever == null || RemoteApplyScope.IsActive) return;
@@ -325,6 +341,8 @@ namespace SilksongCoop.Mod.Hooks
                 null, nameof(PostfixLeverSetActivatedInert), null);
             InstallExtraHook(AccessTools.Method(typeof(Lever), "SetActivatedInertWithAnim", new[] { typeof(bool) }),
                 null, nameof(PostfixLeverSetActivatedInertWithAnim), null);
+            InstallExtraHook(AccessTools.Method(typeof(Lever), "SetActivated", new[] { typeof(bool) }),
+                null, nameof(PostfixLeverSetActivated), null);
 
             string[] joinedMethods =
             {

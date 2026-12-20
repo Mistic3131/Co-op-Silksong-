@@ -102,13 +102,13 @@ namespace SilksongCoop.Tests
             Assert.Contains("LeverTk2dCanHitTriggerField", world);
             Assert.Contains("TryStartLeverExecute(lever, LeverExecuteMethod)", world);
             Assert.Contains("ReadBoolComponentField(lever, typeof(Lever), \"doesNotActivate\")", world);
-            Assert.Contains("StateRevision = transientPulse ? WorldEventPacket.TransientLeverRevision : 0u", world);
+            Assert.Contains("StateRevision = transientPulse ? WorldEventPacket.EncodeLeverPulseRevision(pulseToken) : 0u", world);
             Assert.Contains("bool repeatableCosmetic = transientPulse || eventType == WorldEventType.GateClosed;", world);
             Assert.Contains("if (!repeatableCosmetic) RecordCosmeticHistory(packet);", world);
             Assert.Contains("bool transient = packet.IsTransientLeverPulse;", world);
             Assert.Contains("bool repeatable = transient || packet.EventType == WorldEventType.GateClosed;", world);
             Assert.Contains("if (!repeatable && _cosmeticHistory.ContainsKey((packet.EventType, packet.ObjectKey)))", world);
-            Assert.Contains("else if (!repeatable)", world);
+            Assert.Contains("else if (transient || !repeatable)", world);
             Assert.Contains("if (!pair.Value.IsNonHistoryLeverEvent) RecordCosmeticHistory(pair.Value);", world);
             Assert.Contains("if (!repeatable) RecordCosmeticHistory(packet);", world);
             Assert.Contains("StateRevision = packet.StateRevision", world);
@@ -127,7 +127,8 @@ namespace SilksongCoop.Tests
                 WorldEventPacket.JoinedLeversForceActivateRevision,
                 WorldEventPacket.JoinedLeversResetRevision,
                 WorldEventPacket.JoinedLeversForceResetRevision,
-                WorldEventPacket.JoinedLeversPlayHitAnimRevision
+                WorldEventPacket.JoinedLeversPlayHitAnimRevision,
+                WorldEventPacket.LeverSetActivatedRevision
             };
 
             byte[] buffer = new byte[160];
@@ -167,7 +168,7 @@ namespace SilksongCoop.Tests
 
             Assert.False(Make(WorldEventType.LeverActivated, 0).IsLeverStateAction);
             Assert.False(Make(WorldEventType.LeverActivated, 1).IsLeverStateAction);
-            Assert.False(Make(WorldEventType.LeverActivated, 11).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.LeverActivated, 12).IsLeverStateAction);
             Assert.False(Make(WorldEventType.GateOpened, WorldEventPacket.JoinedLeversResetRevision).IsLeverStateAction);
             Assert.False(Make(WorldEventType.LeverActivated, 0).IsNonHistoryLeverEvent);
             Assert.True(Make(WorldEventType.LeverActivated, 1).IsNonHistoryLeverEvent);

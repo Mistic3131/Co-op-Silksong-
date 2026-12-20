@@ -29,7 +29,10 @@ namespace SilksongCoop.Core.State
         // Local State Change Handlers
         void OnLocalDamageTaken(int damageAmount, int newHealth);
         void OnLocalSilkUsed(int silkUsed, int newSilk);
-        void OnLocalMaxHealthUpgrade(int newMaxHealth);
+        void OnLocalHealthGained(int healAmount, int newHealth);
+        void OnLocalSilkGained(int silkGain, int newSilk);
+        void MarkRemotePeerDead(NetworkPeerId peer);
+        void OnLocalMaxHealthUpgrade(int newMaxHealth, int currentHealth = -1);
         void OnLocalMaxSilkUpgrade(int newMaxSilk);
         void OnLocalNeedleUpgrade(int newNeedleLevel);
         void OnLocalCurrencyChanged(CurrencyType currency, int deltaAmount, int newTotal, Guid transactionId);

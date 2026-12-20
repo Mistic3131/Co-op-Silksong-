@@ -21,7 +21,14 @@ public sealed class SharedSaveBoolPolicyTests
         }) yield return new object[] { id, ItemCategory.Ability };
         foreach (string id in new[]
         {
-            "simpleKey", "bellTowerKey", "cryptKey", "abbeyKey", "boneBottomKey", "citadelCrestKey"
+            "simpleKey", "bellTowerKey", "cryptKey", "abbeyKey", "boneBottomKey", "citadelCrestKey",
+            "CollectedDockDemoKey", "HasSlabKeyA", "HasSlabKeyB", "HasSlabKeyC",
+            "CollectedDustCageKey", "collectedWardKey", "collectedWardBossKey", "collectedFortCellKey",
+            "PurchasedBonebottomHeartPiece", "purchasedGrindleSpoolPiece", "MerchantEnclaveSpoolPiece",
+            "pilgrimQuestSpoolCollected", "tookGreymoor17Spool",
+            "CollectedHeartFlower", "CollectedHeartCoral", "CollectedHeartHunter", "CollectedHeartClover",
+            "HasMelodyArchitect", "HasMelodyLibrarian", "HasMelodyConductor", "UnlockedMelodyLift",
+            "PurchasedArchitectKey", "MerchantEnclaveWardKey", "MerchantEnclaveSimpleKey", "PurchasedBaySimpleKey"
         }) yield return new object[] { id, ItemCategory.KeyItem };
     }
 

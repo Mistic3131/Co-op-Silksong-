@@ -306,12 +306,16 @@ namespace SilksongCoop.Core.State
         }
 
         /// <summary>
-        /// Handles local player's max health being upgraded.
+        /// Handles local player's max health being upgraded. When the caller knows the
+        /// hero's restored current health (AddToMaxHealth fills health to the new max),
+        /// it is adopted before broadcasting so the partner never sees the stale pre-upgrade HP.
         /// </summary>
         /// <param name="newMaxHealth">New maximum health value.</param>
-        public void OnLocalMaxHealthUpgrade(int newMaxHealth)
+        /// <param name="currentHealth">Current health after the upgrade, or -1 when unknown.</param>
+        public void OnLocalMaxHealthUpgrade(int newMaxHealth, int currentHealth = -1)
         {
             bool changed;
+            bool healthChanged = false;
             lock (_stateLock)
             {
                 if (newMaxHealth > SharedMaxHealth)
@@ -323,12 +327,20 @@ namespace SilksongCoop.Core.State
                 {
                     changed = false;
                 }
+                if (currentHealth >= 0)
+                {
+                    int clamped = Math.Max(0, Math.Min(SharedMaxHealth > 0 ? SharedMaxHealth : int.MaxValue, currentHealth));
+                    if (clamped != LocalHealth)
+                    {
+                        LocalHealth = clamped;
+                        healthChanged = true;
+                    }
+                }
             }
             if (changed)
-            {
                 OnSharedMaxHealthChanged?.Invoke(SharedMaxHealth);
+            if (changed || healthChanged)
                 BroadcastCurrentVitals();
-            }
         }
 
         /// <summary>
@@ -505,6 +517,27 @@ namespace SilksongCoop.Core.State
 
                 _hasRemoteData = _remoteVitals.Count > 0;
                 RebuildRemotePeersSnapshot();
+            }
+        }
+
+        /// <summary>
+        /// Zeroes one peer's displayed health and silk when a death packet proved the partner
+        /// is down: without it the HUD says DEAD but keeps the last value received before death.
+        /// </summary>
+        public void MarkRemotePeerDead(NetworkPeerId peer)
+        {
+            lock (_stateLock)
+            {
+                if (!_remoteVitals.TryGetValue(peer, out var snapshot)) return;
+                if (snapshot.Health == 0 && snapshot.Silk == 0) return;
+                var dead = new RemotePeerVitals(peer, 0, 0, snapshot.MaxHealth, snapshot.MaxSilkSpools, snapshot.NeedleUpgradeLevel);
+                _remoteVitals[peer] = dead;
+                RebuildRemotePeersSnapshot();
+                if (_primaryRemotePeer.HasValue && _primaryRemotePeer.Value == peer)
+                {
+                    _remoteHealth = 0;
+                    _remoteSilk = 0;
+                }
             }
         }
 

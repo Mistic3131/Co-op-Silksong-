@@ -49,6 +49,10 @@ namespace SilksongCoop.Mod.Coordinators
         // setter (or a direct field write); a missed hook must not lose the partner's unlock.
         private FieldInfo?[]? _abilityBoolFields;
         private bool[]? _lastAbilityBoolValues;
+        // Same safety net for key/item/mask-piece/melody bools: many are written straight into
+        // PlayerData fields (not SetBool), so a 0.25 s poll broadcasts newly acquired ones.
+        private FieldInfo?[]? _keyItemBoolFields;
+        private bool[]? _lastKeyItemBoolValues;
 
         // Silhouette map state (scenesMapped / mapAllRooms). Has*Map flags only unlock the
         // map items/zones; the map screen draws rooms from these fields.
@@ -184,6 +188,7 @@ namespace SilksongCoop.Mod.Coordinators
             var mapNames = SharedSaveBoolPolicy.MapBools;
             var metNames = SharedDialogueFlagPolicy.MetBools;
             var abilityNames = SharedSaveBoolPolicy.AbilityBools;
+            var keyItemNames = SharedSaveBoolPolicy.KeyItemBools;
 
             if (_mapBoolFields == null && mapNames != null)
             {
@@ -200,6 +205,11 @@ namespace SilksongCoop.Mod.Coordinators
                 _abilityBoolFields = BuildBoolFields(abilityNames);
                 _lastAbilityBoolValues = new bool[abilityNames.Length];
             }
+            if (_keyItemBoolFields == null && keyItemNames != null)
+            {
+                _keyItemBoolFields = BuildBoolFields(keyItemNames);
+                _lastKeyItemBoolValues = new bool[keyItemNames.Length];
+            }
 
             if (!_sharedBoolPollSeeded)
             {
@@ -212,6 +222,9 @@ namespace SilksongCoop.Mod.Coordinators
                 if (_lastAbilityBoolValues != null && abilityNames != null)
                     for (int i = 0; i < _lastAbilityBoolValues.Length && i < abilityNames.Length; i++)
                         _lastAbilityBoolValues[i] = ReadBoolField(pd, _abilityBoolFields, i);
+                if (_lastKeyItemBoolValues != null && keyItemNames != null)
+                    for (int i = 0; i < _lastKeyItemBoolValues.Length && i < keyItemNames.Length; i++)
+                        _lastKeyItemBoolValues[i] = ReadBoolField(pd, _keyItemBoolFields, i);
                 _sharedBoolPollSeeded = true;
                 return;
             }
@@ -248,6 +261,17 @@ namespace SilksongCoop.Mod.Coordinators
                     if (current && !_lastAbilityBoolValues[i] && connected)
                         SilksongCoopPlugin.Instance?.InventorySync.OnLocalItemDiscovered(abilityNames[i], ItemCategory.Ability);
                     _lastAbilityBoolValues[i] = current;
+                }
+            }
+
+            if (_lastKeyItemBoolValues != null && keyItemNames != null)
+            {
+                for (int i = 0; i < _lastKeyItemBoolValues.Length && i < keyItemNames.Length; i++)
+                {
+                    bool current = ReadBoolField(pd, _keyItemBoolFields, i);
+                    if (current && !_lastKeyItemBoolValues[i] && connected)
+                        SilksongCoopPlugin.Instance?.InventorySync.OnLocalItemDiscovered(keyItemNames[i], ItemCategory.KeyItem);
+                    _lastKeyItemBoolValues[i] = current;
                 }
             }
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using HarmonyLib;
 using SilksongCoop.Core.Networking;
 using SilksongCoop.Core.Protocol;
 using SilksongCoop.Core.Protocol.Packets;
@@ -130,12 +131,24 @@ namespace SilksongCoop.Mod.State
                 ulong localOwner = plugin.SessionState.LocalPeerId?.Value ?? 0;
                 if (localOwner == 0 || string.IsNullOrEmpty(scene)) return;
 
-                int poolFromWallet = Math.Max(0, poolAfter);
+                // The game's Die() folds HeroController.pendingCocoonMoneyPool (money of a
+                // "Return Cocoon" item that was prepared but not consumed) into the corpse pool.
+                // That money was never in the shared wallet: exclude it from the wallet part and
+                // do not add the old cocoon's amount on top of it again.
+                int pendingCocoon = ReadPendingCocoonMoneyPool();
+                int poolFromWallet = Math.Max(0, poolAfter - pendingCocoon);
                 int oldPool = Math.Max(0, poolBefore);
                 var existing = State.FindByOwner(localOwner);
                 if (existing != null && existing.Amount > oldPool) oldPool = existing.Amount;
+                int keptOld = Math.Max(0, oldPool - pendingCocoon);
 
-                int amount = WalletCocoonRule.PoolAfterDeath(oldPool, poolFromWallet, PacketValidator.MaxReasonableCurrency);
+                // Never move more than the shared wallet actually holds: a stale local
+                // PlayerData.geo (the reconcile to the shared total is asynchronous) must not
+                // open a second cocoon for money that already sits in an earlier cocoon.
+                int sharedAvailable = Math.Max(0, plugin.VitalsSync.SharedRosaries);
+                int moved = Math.Min(poolFromWallet, sharedAvailable);
+
+                int amount = WalletCocoonRule.PoolAfterDeath(keptOld, moved, PacketValidator.MaxReasonableCurrency);
                 if (amount <= 0)
                 {
                     pd.HeroCorpseMoneyPool = 0;
@@ -146,13 +159,13 @@ namespace SilksongCoop.Mod.State
                 // overwrites HeroCorpseMoneyPool and would lose it).
                 pd.HeroCorpseMoneyPool = amount;
 
-                if (poolFromWallet > 0)
+                if (moved > 0)
                 {
                     plugin.VitalsSync.OnLocalCurrencyChanged(
                         Core.Protocol.Packets.CurrencyType.Rosaries,
-                        WalletCocoonRule.WalletDeltaOnDeath(poolFromWallet), 0, Guid.NewGuid(), 0);
-                    plugin.ScheduleWalletReconcile();
+                        WalletCocoonRule.WalletDeltaOnDeath(moved), 0, Guid.NewGuid(), 0);
                 }
+                plugin.ScheduleWalletReconcile();
 
                 Guid cocoonId = Guid.NewGuid();
                 string marker = markerGuid ?? string.Empty;
@@ -169,7 +182,7 @@ namespace SilksongCoop.Mod.State
                 }
 
                 SilksongCoopPlugin.LogInfo(
-                    $"[Economy] Death: wallet cocoon holds {amount} rosaries in '{scene}' (moved from wallet {poolFromWallet}, kept old {oldPool})");
+                    $"[Economy] Death: wallet cocoon holds {amount} rosaries in '{scene}' (moved from wallet {moved} of {poolFromWallet}, kept old {keptOld}, pending {pendingCocoon})");
             }
             catch (Exception ex)
             {
@@ -233,9 +246,13 @@ namespace SilksongCoop.Mod.State
                 string scene = CurrentSceneName();
                 WalletCocoonEntry? hit = null;
 
+                ulong localOwner = plugin.SessionState.LocalPeerId?.Value ?? 0;
                 foreach (var entry in State.Snapshot())
                 {
                     if (!string.Equals(entry.Scene, scene, StringComparison.Ordinal)) continue;
+                    // The owner's own cocoon is the game's interactive object; a mod replica
+                    // must never be broken (and paid) by the owner's attack.
+                    if (entry.Owner == localOwner) continue;
                     if (!Visuals.TryGetValue(entry.CocoonId, out var go) || go == null) continue;
                     Vector3 at = go.transform.position;
                     if (WalletCocoonRule.IsInHitReach(pos.x, pos.y, facingRight, at.x, at.y))
@@ -293,10 +310,41 @@ namespace SilksongCoop.Mod.State
                 pd.HeroCorpseScene = string.Empty;
                 pd.HeroCorpseMarkerGuid = null;
                 pd.HeroCorpseMoneyPool = 0;
+                // A prepared "Return Cocoon" item keeps the same money in the hero's private
+                // pendingCocoonMoneyPool; if it is not cleared here, consuming the item later
+                // pays the already-credited cocoon a second time.
+                var hero = HeroController.instance;
+                if (hero != null)
+                {
+                    try
+                    {
+                        AccessTools.Field(typeof(HeroController), "pendingCocoonMoneyPool")?.SetValue(hero, 0);
+                        AccessTools.Property(typeof(HeroController), "PendingCocoonBreak")
+                            ?.GetSetMethod(true)?.Invoke(hero, new object[] { false });
+                    }
+                    catch { }
+                }
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[Economy] ClearLocalCocoonFields error: {ex.Message}");
+            }
+        }
+
+        /// <summary>The hero's private pendingCocoonMoneyPool (0 when unavailable).</summary>
+        private static int ReadPendingCocoonMoneyPool()
+        {
+            try
+            {
+                var hero = HeroController.instance;
+                if (hero == null) return 0;
+                return AccessTools.Field(typeof(HeroController), "pendingCocoonMoneyPool")?.GetValue(hero) is int value && value > 0
+                    ? value
+                    : 0;
+            }
+            catch
+            {
+                return 0;
             }
         }
 
@@ -336,6 +384,10 @@ namespace SilksongCoop.Mod.State
 
             if (packet.Kind == (byte)WalletCocoonKind.Spawn)
             {
+                // The owner is the only authority for its own cocoon: a Spawn for our own
+                // cocoon relayed back by a peer carries a stale id/amount and must not
+                // overwrite the local authoritative entry.
+                if (packet.Owner == localOwner) return;
                 // The dying player's own game announces its cocoon; a peer repeating it
                 // (late-join catch-up, reconnect) is fine as long as the Owner is in this
                 // session. A packet claiming an unknown owner is rejected.
@@ -492,6 +544,9 @@ namespace SilksongCoop.Mod.State
                 bool allSent = true;
                 foreach (var entry in State.Snapshot())
                 {
+                    // Never relay a peer's own cocoon back to it: the owner is the only
+                    // authority for its entry and must not receive a stale copy.
+                    if (entry.Owner == peer.Value) continue;
                     var packet = BuildPacket(WalletCocoonKind.Spawn, entry);
                     if (WalletCocoonPacket.Validate(packet) && !SendTo(transport, peer, packet)) allSent = false;
                 }
@@ -535,12 +590,12 @@ namespace SilksongCoop.Mod.State
             }
             if (Visuals.ContainsKey(entry.CocoonId)) Visuals.Remove(entry.CocoonId);
 
-            // The dying player's own game may already show the game's interactive cocoon
-            // (spawned by CustomSceneManager when the room loads): do not duplicate it.
-            // A vanilla cocoon in this room belongs to the LOCAL player: a partner's cocoon
-            // still needs its look-only replica even when both players died in the same room.
+            // The owner never gets a look-only replica: its own cocoon is the game's
+            // interactive object (spawned by CustomSceneManager when the room loads), and a
+            // mod replica would let the owner "break" and pay it with any attack instead of
+            // the real hit. A partner's cocoon always needs its replica.
             ulong localOwner = SilksongCoopPlugin.Instance?.SessionState?.LocalPeerId?.Value ?? 0;
-            if (entry.Owner == localOwner && HasVanillaCocoonInScene()) return false;
+            if (entry.Owner == localOwner) return false;
 
             var prefab = ResolvePrefab();
             if (prefab == null) return false;

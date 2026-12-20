@@ -256,6 +256,7 @@ namespace SilksongCoop.Mod.Coordinators
                     var sharing = _sharingProvider();
                     bool resume = ReferenceEquals(_walletSave, pd) && !string.IsNullOrEmpty(room) &&
                                   _walletRoom == room && _walletSharing == sharing;
+                    uint carriedCurrencySequence = 0;
                     if (!resume)
                     {
                         _walletSave = pd;
@@ -264,10 +265,26 @@ namespace SilksongCoop.Mod.Coordinators
                         _walletSaveInstance = Guid.NewGuid();
                         _walletPeerInstances.Clear();
                         _walletPeerBootstrapCompleted.Clear();
-                        _vitalsSyncManagerProvider()?.ResetCurrencyJournal();
+                        var currencyManager = _vitalsSyncManagerProvider();
+                        // A client re-seeds its wallet from the host's total. Unconfirmed local
+                        // deltas from the previous connection (e.g. the death debit that moved
+                        // the money into a cocoon) must survive that reseed, otherwise the seed
+                        // restores the pre-death amount while the cocoon still holds it and
+                        // breaking the cocoon pays the money twice. Keep the journal and the
+                        // local sequence so the seed's watermark tells which deltas the host has.
+                        if (!session.IsHost && currencyManager?.HasPendingCurrencyPackets == true)
+                        {
+                            carriedCurrencySequence = _vitalsSync.LocalCurrencySequence;
+                            currencyManager.ResetCurrencyJournal(keepPending: true);
+                        }
+                        else
+                        {
+                            currencyManager?.ResetCurrencyJournal();
+                        }
                     }
                     _vitalsSync.InitializeState(pd.health, pd.maxHealthBase, pd.silk,
                         Math.Max(1, pd.silkMax), pd.nailUpgrades, pd.geo, pd.ShellShards, preserveWallet: resume);
+                    if (carriedCurrencySequence > 0) _vitalsSync.CarryLocalCurrencySequence(carriedCurrencySequence);
                     if (!session.IsHost && !resume && IsSharing(SaveSharing.Currency)) _vitalsSync.BeginWalletSeed();
                     _inventoryCoordinator.ObserveFragmentSave(pd);
                     _initializedVitalsForConnection = true;
@@ -319,6 +336,9 @@ namespace SilksongCoop.Mod.Coordinators
                             concrete.ResetCounterPeer(peer);
                         if (!samePeerSave)
                         {
+                            // A different peer save starts its currency sequence from scratch:
+                            // forget the old sequence watermarks so the replacement seed never
+                            // claims that this save's new deltas were already applied.
                             _vitalsSync.ResetCurrencyPeer(peer);
                             if (existingPeer || session.IsHost)
                                 _vitalsSyncManagerProvider()?.ForgetCurrencyPeer(peer);

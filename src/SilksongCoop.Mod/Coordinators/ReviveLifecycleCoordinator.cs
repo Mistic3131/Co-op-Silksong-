@@ -221,6 +221,16 @@ namespace SilksongCoop.Mod.Coordinators
                 camTarget?.StartFreeMode(false);
 
                 _sessionService.SessionState?.SetSpectating();
+                try
+                {
+                    // Show the partner as 0 HP right away: deaths that skip the TakeDamage hook
+                    // (scripted kills, suppressed Rebind deaths) otherwise leave the old value.
+                    SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalDamageTaken(0, 0);
+                }
+                catch (Exception ex)
+                {
+                    SilksongCoopPlugin.LogWarn($"[ReviveCoordinator] Failed to sync death vitals: {ex.Message}");
+                }
                 return true;
             }
             catch (Exception ex)
@@ -659,7 +669,10 @@ namespace SilksongCoop.Mod.Coordinators
                 DestroyLeftoverDeathEffects();
 
                 var pd = PlayerData.instance;
-                if (pd != null)
+                // ReadyForRespawn fires before the scene reload: the hero is still dead here
+                // (health == 0), so broadcasting now sent a bogus 0 HP. The restored value is
+                // broadcast by the PlayerData.MaxHealth hook once HeroController.Respawn refills.
+                if (pd != null && pd.health > 0)
                 {
                     SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(pd.health, pd.health);
                 }

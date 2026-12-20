@@ -167,6 +167,9 @@ namespace SilksongCoop.Mod.Coordinators
 
             if (key != 0 || earned != storedMaximum || partial != progress.Partial) _fragmentRevision++;
             if (key != 0 && fragments.Record(key)) SaveFragmentRecord(FormatFragmentKey(health ? HeartFragment : SilkFragment, key), 1);
+            // The piece came from a saved world object (e.g. "Heart Piece"): if that object is
+            // loaded in this room, remove it so this player cannot pick the same piece again.
+            if (key != 0) FragmentPickupConsumer?.Invoke(key);
             if (earned != storedMaximum) SaveFragmentRecord(health ? EarnedHealth : EarnedSilk, earned);
             storedMaximum = earned;
             if (progress.Maximum > shared)
@@ -232,6 +235,17 @@ namespace SilksongCoop.Mod.Coordinators
                     return false;
             return true;
         }
+
+        /// <summary>
+        /// Installed by the Mod hooks: consumes the saved world object (e.g. "Heart Piece")
+        /// behind an arrived keyed fragment so this player cannot pick the same piece again.
+        /// A delegate keeps the Unity/game-object side out of this coordinator's pure paths.
+        /// </summary>
+        internal static Action<ulong>? FragmentPickupConsumer { get; set; }
+
+        /// <summary>True when a heart/silk piece with this persistent object key is already known.</summary>
+        internal bool IsFragmentKeyCollected(ulong key) =>
+            key != 0 && (_heartFragments.Contains(key) || _silkFragments.Contains(key));
 
         private static string FormatFragmentKey(string prefix, ulong key) =>
             prefix + key.ToString("x16", CultureInfo.InvariantCulture);

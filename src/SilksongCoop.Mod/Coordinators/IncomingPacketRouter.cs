@@ -321,6 +321,13 @@ namespace SilksongCoop.Mod.Coordinators
                                 menuUI?.SetStatusMessage(Loc.T("{0} revived", peer.DisplayName));
                             }
 
+                            if (wasAlive && !isAlive)
+                            {
+                                // The partner is down: zero their displayed HP/silk so the HUD
+                                // does not keep the stale value from before the death.
+                                _vitalsSync.MarkRemotePeerDead(peer);
+                            }
+
                             if (wasAlive != isAlive)
                             {
                                 ApplyRemoteDeathVisibility(peer, death.EventType);

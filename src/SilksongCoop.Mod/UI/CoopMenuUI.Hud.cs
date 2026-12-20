@@ -130,11 +130,11 @@ namespace SilksongCoop.Mod.UI
             var peers = vitals.RemotePeers;
             if (peers.Count == 0) return;
 
-            float hudW = Mathf.Min(180f, Mathf.Max(0f, Screen.width - 32f));
-            const float hudH = 68f;
-            const float gap = 6f;
+            float hudW = Mathf.Min(220f, Mathf.Max(0f, Screen.width - 36f));
+            const float hudH = 92f;
+            const float gap = 8f;
             if (hudW < 100f) return;
-            float x = _diagnosticsOverlay?.IsVisible == true ? 16f : Mathf.Max(0f, Screen.width - hudW - 16f);
+            float x = _diagnosticsOverlay?.IsVisible == true ? 16f : Mathf.Max(0f, Screen.width - hudW - 18f);
             float y = 40f;
 
             int eligible = 0;
@@ -178,48 +178,43 @@ namespace SilksongCoop.Mod.UI
 
             bool alive = SilksongCoopPlugin.Instance?.DeathCoordinator?.IsRemotePeerAlive(peer.Peer) ?? true;
 
-            // Background (dimmed while the partner is dead)
-            GUI.color = alive
-                ? new Color(SilksongSkin.BgPanel.r, SilksongSkin.BgPanel.g, SilksongSkin.BgPanel.b, 0.88f)
-                : new Color(SilksongSkin.BgPanel.r, SilksongSkin.BgPanel.g, SilksongSkin.BgPanel.b, 0.55f);
-            GUI.DrawTexture(new Rect(x, y, hudW, hudH), SilksongSkin.WhitePixel);
-            SilksongSkin.DrawFrame(new Rect(x, y, hudW, hudH), SilksongSkin.GoldDim);
+            // Rounded glass card shared with the F10 window cards and toasts (dimmed while dead).
+            var panel = new Rect(x, y, hudW, hudH);
+            SilksongSkin.DrawShadow(panel, 11f, 3f, alive ? 0.9f : 0.5f);
+            SilksongSkin.DrawPanel(panel, alive ? 1f : 0.70f);
 
-            // Left accent bar identifies the partner and signals death.
-            GUI.color = alive
-                ? SilksongSkin.BlueInfo
-                : SilksongSkin.RedError;
-            GUI.DrawTexture(new Rect(x, y, 3f, hudH), SilksongSkin.WhitePixel);
+            // Left accent pill identifies the partner and signals death (same inset as toasts).
+            SilksongSkin.DrawPill(new Rect(x + 8f, y + 10f, 4f, Mathf.Max(4f, hudH - 20f)),
+                alive ? SilksongSkin.Gold : SilksongSkin.RedError);
 
             // Partner name
-            GUI.color = SilksongSkin.BlueInfo;
-            GUI.Label(new Rect(x + 8f, y + 2f, hudW - 64f, 16f), peerName, _hudNameStyle ?? Skin.label);
+            GUI.color = alive ? SilksongSkin.TextTitle : SilksongSkin.TextMuted;
+            GUI.Label(new Rect(x + 22f, y + 7f, hudW - 84f, 18f), peerName, _hudNameStyle ?? Skin.label);
 
             if (!alive)
             {
                 GUI.color = SilksongSkin.RedError;
-                GUI.Label(new Rect(x + hudW - 56f, y + 2f, 50f, 16f), Loc.T("DEAD"), _hudNameStyle ?? Skin.label);
+                GUI.Label(new Rect(x + hudW - 58f, y + 8f, 48f, 16f), Loc.T("DEAD"), _hudNameStyle ?? Skin.label);
             }
 
-            // HP bar
-            float barX = x + 8f;
-            float barW = hudW - 16f;
-            float barH = 8f;
-            float barY = y + 31f;
+            // Bars: inset 22 from the card edge, pill-shaped, palette accents.
+            float barX = x + 22f;
+            float barW = Mathf.Max(1f, hudW - 38f);
+            float barH = 6f;
 
+            // HP bar
             float hpFrac = peer.MaxHealth > 0 ? (float)peer.Health / peer.MaxHealth : 0f;
-            Color hpColor = alive ? SilksongSkin.RedError : new Color(0.42f, 0.29f, 0.34f); // dim rose when dead
-            GUI.color = SilksongSkin.TextCream;
-            GUI.Label(new Rect(barX, y + 17f, barW, 14f), Loc.T("HP {0}/{1}", peer.Health, peer.MaxHealth), _barLabelStyle ?? Skin.label);
-            DrawStatusBar(barX, barY, barW, barH, hpFrac, hpColor);
+            Color hpColor = alive ? SilksongSkin.Gold : SilksongSkin.GoldDim;
+            GUI.color = alive ? SilksongSkin.TextCream : SilksongSkin.TextMuted;
+            GUI.Label(new Rect(barX, y + 27f, barW, 16f), Loc.T("HP {0}/{1}", peer.Health, peer.MaxHealth), _barLabelStyle ?? Skin.label);
+            DrawStatusBar(barX, y + 45f, barW, barH, hpFrac, hpColor);
 
             // Silk bar
-            float silkY = y + 57f;
             float silkFrac = peer.MaxSilkSpools > 0 ? (float)peer.Silk / ((float)peer.MaxSilkSpools) : 0f;
-            Color silkColor = alive ? SilksongSkin.BlueInfo : new Color(0.29f, 0.27f, 0.36f); // dim lilac when dead
-            GUI.color = SilksongSkin.TextCream;
-            GUI.Label(new Rect(barX, y + 43f, barW, 14f), Loc.T("Silk {0}/{1}", peer.Silk, peer.MaxSilkSpools), _barLabelStyle ?? Skin.label);
-            DrawStatusBar(barX, silkY, barW, barH, silkFrac, silkColor);
+            Color silkColor = alive ? SilksongSkin.BlueInfo : new Color(SilksongSkin.GoldDim.r, SilksongSkin.GoldDim.g, SilksongSkin.GoldDim.b, 0.8f);
+            GUI.color = alive ? SilksongSkin.TextCream : SilksongSkin.TextMuted;
+            GUI.Label(new Rect(barX, y + 57f, barW, 16f), Loc.T("Silk {0}/{1}", peer.Silk, peer.MaxSilkSpools), _barLabelStyle ?? Skin.label);
+            DrawStatusBar(barX, y + 75f, barW, barH, silkFrac, silkColor);
 
             GUI.color = Color.white;
         }
@@ -228,19 +223,11 @@ namespace SilksongCoop.Mod.UI
         {
             fraction = Mathf.Clamp01(fraction);
 
-            // Background
-            GUI.color = SilksongSkin.BgField;
-            GUI.DrawTexture(new Rect(x, y, w, h), SilksongSkin.WhitePixel);
-
-            // Fill
+            // Pill track (same fill as the slider track) with a rounded fill and no square frame.
+            var track = new Color(SilksongSkin.BgDeepest.r, SilksongSkin.BgDeepest.g, SilksongSkin.BgDeepest.b, 0.96f);
+            SilksongSkin.DrawPill(new Rect(x, y, w, h), track);
             if (fraction > 0f)
-            {
-                GUI.color = fillColor;
-                GUI.DrawTexture(new Rect(x, y, w * fraction, h), SilksongSkin.WhitePixel);
-            }
-
-            // Border
-            SilksongSkin.DrawFrame(new Rect(x, y, w, h), SilksongSkin.GoldDim);
+                SilksongSkin.DrawPill(new Rect(x, y, w * fraction, h), fillColor);
         }
 
         // ─── Spectator overlay (death state) ──────────────────────────────────
@@ -253,8 +240,8 @@ namespace SilksongCoop.Mod.UI
             if (_hudNameStyle != null && _barLabelStyle != null && _placeholderStyle != null) return;
             var title = _styleTitle ?? Skin.label;
             var label = Skin.label;
-            _hudNameStyle = new GUIStyle(title) { fontSize = 11, wordWrap = false, clipping = TextClipping.Clip };
-            _barLabelStyle = new GUIStyle(label) { fontSize = 11, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };
+            _hudNameStyle = new GUIStyle(title) { fontSize = 13, fontStyle = FontStyle.Bold, wordWrap = false, clipping = TextClipping.Clip };
+            _barLabelStyle = new GUIStyle(label) { fontSize = 12, alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };
             _spectTitleStyle = new GUIStyle(title) { fontSize = 16, alignment = TextAnchor.MiddleCenter };
             _spectSubStyle = new GUIStyle(label) { fontSize = 13, alignment = TextAnchor.MiddleCenter };
             _wipeTitleStyle = new GUIStyle(title) { fontSize = 15, alignment = TextAnchor.MiddleCenter };

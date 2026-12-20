@@ -28,7 +28,10 @@ void NoForward(Action invoke, string reason)
 InventoryHooks.PostfixSetBool("hasDash", true);
 Check(sink.Items.Count == 1 && sink.Items[0] == ("hasDash", ItemCategory.Ability), "bool forwards ability");
 NoForward(() => InventoryHooks.PostfixSetBool("hasDash", false), "false bool");
-NoForward(() => InventoryHooks.PostfixSetBool("simpleKey", true), "key not ability");
+// Key-item flags now travel live as KeyItem (never as Ability): a picked-up key is shared.
+InventoryHooks.PostfixSetBool("simpleKey", true);
+Check(sink.Items.Last() == ("simpleKey", ItemCategory.KeyItem), "key forwards key item");
+Check(sink.Items.All(item => item.Item1 != "simpleKey" || item.Item2 == ItemCategory.KeyItem), "key not ability");
 NoForward(() => InventoryHooks.PostfixSetBool("HASDASH", true), "wrong case bool");
 NoForward(() => InventoryHooks.PostfixSetBool(null!, true), "null bool");
 InventoryHooks.PostfixToolItemUnlock(new() { name = "skill", Type = ToolItemType.Skill });

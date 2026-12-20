@@ -446,6 +446,7 @@ namespace SilksongCoop.Mod.Coordinators
             _downX = at.x;
             _downY = at.y;
             _downResendAt = 1f;
+            BroadcastDownVitals();
             _window = new RebindWindow();
             _window.Start(downScene, Time.unscaledTimeAsDouble, CoopRules.RebindTimeSeconds);
             if (_host) _window.Accept(CoopRules.RebindTimeSeconds);
@@ -1166,7 +1167,11 @@ namespace SilksongCoop.Mod.Coordinators
                     catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[Rebind] AddHealth after restore error: {ex.Message}"); }
                     // Another hook (e.g. a Bind counted for a friend) may have swallowed the
                     // heal: never leave the restored hero standing at zero health.
-                    if (pd != null && pd.health <= 0) pd.health = Math.Min(Math.Max(1, add), Math.Max(1, pd.maxHealth));
+                    if (pd != null && pd.health <= 0)
+                    {
+                        pd.health = Math.Min(Math.Max(1, add), Math.Max(1, pd.maxHealth));
+                        BroadcastRestoredHealth(pd);
+                    }
                 }
                 StartInvulnerable(hero);
             }
@@ -1174,6 +1179,24 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn($"[Rebind] EnsureAliveAfterRestore error: {ex.Message}");
             }
+        }
+
+        /// <summary>Tells the partner HUD the exact health the freed hero ended up with.</summary>
+        private static void BroadcastRestoredHealth(PlayerData? pd = null)
+        {
+            try
+            {
+                pd ??= PlayerData.instance;
+                if (pd != null) SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalHealthGained(pd.health, pd.health);
+            }
+            catch { }
+        }
+
+        /// <summary>Marks the hero down (0 HP) for the partner HUD without waiting for the damage hook.</summary>
+        private static void BroadcastDownVitals()
+        {
+            try { SilksongCoopPlugin.Instance?.VitalsSync?.OnLocalDamageTaken(0, 0); }
+            catch { }
         }
 
         /// <summary>Puts the restored hero on safe ground next to a friend (or next to their last position).</summary>
@@ -1431,6 +1454,9 @@ namespace SilksongCoop.Mod.Coordinators
                 // restored at 0 health is caught by the death catch on the next frame,
                 // which hid the cocoon only for a moment and brought it straight back.
                 EnsureAliveAfterRestore(hero, heal);
+                // Freed/Ended/Risen: the AddHealth hook does not fire when the restore added 0
+                // masks (heal == 0 and still above zero), so broadcast the final health explicitly.
+                BroadcastRestoredHealth();
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else

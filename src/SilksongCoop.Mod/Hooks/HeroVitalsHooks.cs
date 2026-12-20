@@ -31,7 +31,7 @@ namespace SilksongCoop.Mod.Hooks
                 if (plugin == null || save == null) return;
                 plugin.NoteLocalHealthUpgrade(amount);
                 if (plugin.SessionState?.IsConnected == true)
-                    plugin.VitalsSync?.OnLocalMaxHealthUpgrade(save.maxHealthBase);
+                    plugin.VitalsSync?.OnLocalMaxHealthUpgrade(save.maxHealthBase, save.health);
             }
             catch (Exception ex)
             {
@@ -113,10 +113,13 @@ namespace SilksongCoop.Mod.Hooks
         /// <param name="amount">The amount of health restored.</param>
         [HarmonyPostfix]
         [HarmonyPatch(typeof(HeroController), nameof(HeroController.AddHealth))]
-        public static void PostfixAddHealth(int amount)
+        public static void PostfixAddHealth(int amount, bool __runOriginal)
         {
             try
             {
+                // A prefix may swallow the heal (e.g. a rescue Bind): nothing changed, so the
+                // old PlayerData value must not be broadcast as if it were a gain.
+                if (!__runOriginal || RemoteApplyScope.IsActive) return;
                 if (SilksongCoopPlugin.Instance?.VitalsSync == null || !SilksongCoopPlugin.Instance.SessionState.IsConnected) return;
                 if (PlayerData.instance == null) return;
                 
@@ -125,6 +128,55 @@ namespace SilksongCoop.Mod.Hooks
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[HeroVitalsHooks] PostfixAddHealth error: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Hook that fires after the game refills health to the maximum (respawn, bench reload,
+        /// charm/crest recalculation). Respawning after death sets PlayerData.health directly
+        /// through PlayerData.MaxHealth without going through HeroController.AddHealth, so this
+        /// hook is what tells the partner about the restored health.
+        /// </summary>
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(PlayerData), nameof(PlayerData.MaxHealth))]
+        public static void PostfixMaxHealth()
+        {
+            try
+            {
+                if (RemoteApplyScope.IsActive) return;
+                var plugin = SilksongCoopPlugin.Instance;
+                if (plugin?.VitalsSync == null || plugin.SessionState?.IsConnected != true) return;
+                var pd = PlayerData.instance;
+                if (pd == null) return;
+                plugin.VitalsSync.OnLocalHealthGained(pd.health, pd.health);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[HeroVitalsHooks] PostfixMaxHealth error: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Hook that fires after silk is gained. Every silk gain funnels through the 4-argument
+        /// AddSilk overload; the shorter overloads forward to it.
+        /// </summary>
+        [HarmonyPostfix]
+        [HarmonyPatch(typeof(HeroController), nameof(HeroController.AddSilk),
+            new Type[] { typeof(int), typeof(bool), typeof(SilkSpool.SilkAddSource), typeof(bool) })]
+        public static void PostfixAddSilk(int amount, bool __runOriginal)
+        {
+            try
+            {
+                if (!__runOriginal || RemoteApplyScope.IsActive) return;
+                var plugin = SilksongCoopPlugin.Instance;
+                if (plugin?.VitalsSync == null || plugin.SessionState?.IsConnected != true) return;
+                var pd = PlayerData.instance;
+                if (pd == null) return;
+                plugin.VitalsSync.OnLocalSilkGained(amount, pd.silk);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[HeroVitalsHooks] PostfixAddSilk error: {ex.Message}");
             }
         }
 

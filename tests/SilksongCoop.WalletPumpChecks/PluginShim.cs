@@ -462,7 +462,8 @@ namespace SilksongCoop.Mod.Services
         }
 
         public void EnableCurrencyPeer(NetworkPeerId peer) => Enabled.Add(peer);
-        public void ResetCurrencyJournal() { }
+        public bool HasPendingCurrencyPackets { get; set; }
+        public void ResetCurrencyJournal(bool keepPending = false) { }
         public bool CanResumeCurrencyPeer(NetworkPeerId peer) => true;
         public void ForgetCurrencyPeer(NetworkPeerId peer) { }
         public void ReceiveCurrencyReceipt(NetworkPeerId peer, Guid transactionId) => throw new NotSupportedException();

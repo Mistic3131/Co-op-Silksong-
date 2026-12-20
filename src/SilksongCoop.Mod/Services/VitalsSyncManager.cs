@@ -35,6 +35,8 @@ namespace SilksongCoop.Mod.Services
 
         private const int MaxUnconfirmedTransactions = 4096;
         private const float VitalsRetrySeconds = 0.25f;
+        private const float VitalsReconcileSeconds = 1f;
+        private float _nextVitalsReconcileAt;
 
         private static readonly System.Reflection.FieldInfo CurrencyUpdateQueued =
             AccessTools.Field(typeof(CurrencyManager), "updateQueued");
@@ -100,6 +102,34 @@ namespace SilksongCoop.Mod.Services
             foreach (var peer in session.RemotePeerIds) FlushCurrencyJournal(peer);
             if (_walletReconcilePlayerData != null && !(bool)CurrencyUpdateQueued.GetValue(null))
                 OnCurrencyQueueDrained();
+
+            // Safety net: the event hooks can miss a path that changes health/silk without going
+            // through the hooked methods (respawn refill, charm recalculation, scripted death).
+            // Re-broadcast at most once a second when the real PlayerData differs from the cache.
+            float reconcileNow = Time.unscaledTime;
+            if (reconcileNow >= _nextVitalsReconcileAt)
+            {
+                _nextVitalsReconcileAt = reconcileNow + VitalsReconcileSeconds;
+                ReconcileLocalVitals();
+            }
+        }
+
+        private void ReconcileLocalVitals()
+        {
+            try
+            {
+                if (HeroController.instance == null) return;
+                var pd = PlayerData.instance;
+                if (pd == null) return;
+                if (pd.health != _vitalsSync.LocalHealth)
+                    _vitalsSync.OnLocalHealthGained(0, pd.health);
+                if (pd.silk != _vitalsSync.LocalSilk)
+                    _vitalsSync.OnLocalSilkGained(0, pd.silk);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[VitalsSyncManager] ReconcileLocalVitals error: {ex.Message}");
+            }
         }
 
         public void OnSessionStarted(bool isHost) { }
@@ -113,8 +143,28 @@ namespace SilksongCoop.Mod.Services
             _walletReconcilePlayerData = null;
         }
 
-        internal void ResetCurrencyJournal()
+        /// <summary>True when some peer still has unconfirmed outgoing currency packets.</summary>
+        internal bool HasPendingCurrencyPackets
         {
+            get
+            {
+                foreach (var pair in _currencyJournal)
+                    if (pair.Value.Count > 0) return true;
+                return false;
+            }
+        }
+
+        internal void ResetCurrencyJournal(bool keepPending = false)
+        {
+            if (keepPending)
+            {
+                // Keep the unconfirmed packets (a reseed must still account for them) and only
+                // forget the send cursor so they are flushed again once the peer is ready.
+                _nextCurrencySend.Clear();
+                _exhaustedCurrencyJournals.Clear();
+                _journalWarned.Clear();
+                return;
+            }
             _currencyJournal.Clear();
             _nextCurrencySend.Clear();
             _exhaustedCurrencyJournals.Clear();
@@ -291,7 +341,11 @@ namespace SilksongCoop.Mod.Services
             if (pd == null) return;
             using (RemoteApplyScope.Begin())
             {
-                pd.maxHealthBase = newMax;
+                // The base must follow as well: HeroController.CharmUpdate (called on respawn)
+                // resets pd.maxHealth = pd.maxHealthBase, which otherwise rolled the raised max
+                // back after every bench reload while the shared total stayed high.
+                int bounded = Math.Min(newMax, PacketValidator.MaxReasonableMaxHealth);
+                if (bounded > pd.maxHealthBase) pd.maxHealthBase = bounded;
                 pd.maxHealth = newMax;
                 if (pd.health > newMax) pd.health = newMax;
                 EventRegister.SendEvent(EventRegisterEvents.HealthUpdate);

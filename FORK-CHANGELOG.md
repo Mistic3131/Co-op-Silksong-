@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.30-beta (prerelease) | coopfix48 | 20.12 | partner HP panel restyled with the shared rounded glass skin (shadow, rounded panel, accent pill, pill bars) and HP/Silk now refresh after a bench/team-wipe respawn (PlayerData.MaxHealth and HeroController.AddSilk hooks, explicit revive/bench/rebind broadcasts, dead-peers zeroed on death packets, max-health base follows, 1 Hz safety reconcile); wallet cocoon duplication fixes (unconfirmed currency journal and sequence survive a non-resumed reseed, death cocoon delta clamped to the shared wallet, pendingCocoonMoneyPool excluded and cleared, own-cocoon Spawn relay ignored, no owner replica); mask shard / silk piece single pickup (remote persistent bool now applies to items without a loaded value, duplicate pickup blocked at AddHeroInputBlocker, arrived keyed pieces consume the world object, live key-item/piece/melody bool sync + poll); levers: one-shot pulses recorded per scene and replayed (idempotent token in StateRevision), scripted lever state actions recorded for catch-up, refused cosmetic sends retried, pending lever pulses kept longer, Lever.SetActivated hook, Lever_tk2d fallback uses Open/"OPEN" |
 | 4.1.29-beta (prerelease) | coopfix47 | 20.12 | live report + full code review: boss HP and phase now always follow the host (a live boss sync target is sent every snapshot tick, the client takes the host value for it even after a local hit - forceHost); the partner clone no longer lags/sinks through the floor when the sender takes damage (interpolation clock re-anchors after a hitstop, no extrapolation from a frozen/stale snapshot); review fixes: reliable-queue order on a failed send, rate-limiter leak on peer disconnect, log-redactor timeout guard, quest-sync PlayerData guard, rebind watch/win invulnerability + ShowHero parent-slash check + dispose restore, late-join cancel/reconnect keep the in-flight jump recovery, wallet-seed capture reset on resume, boss fight reset on leaving the room, cocoon catch-up retry, map marker teardown, auto-save bind throttle, transform-refusal log throttle |
 | 4.1.28-beta (prerelease) | coopfix46 | 19.12 | fixes after the 4.1.27 live test: a fresh Down right after a Freed is accepted (Flags bit `DownFresh`) so the freed friend gets a new cocoon instead of being dropped by the host's grace; a freed hero gets the revive invulnerability window (2.5 s) instead of the short hit window; `ShowHero` restores only the renderers it hid (no more nail-slash meshes woken up — the frozen slash around the hero after any revive); a partner's cocoon is shown again if its object was unloaded; the late-join give-up clock pauses while the guest cannot move |
 | 4.1.27-beta (prerelease) | coopfix45 | 19.12 | rollback of the 4.1.26 cocoon map markers / tint / 0x6A packet (they overlapped the partner map icon and showed wrong positions); frozen "death slash" fixed: the Rebind cocoon look no longer falls back to HeroController.heroDeathPrefab, a partner's Rebind cocoon is dropped on Expired/timeout, and leftover HeroDeathSequence bursts are swept twice a second while the hero is alive; rejected packets are now logged with their type and peer |
@@ -51,6 +52,80 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.30-beta / coopfix48 (20.12.2026, beta prerelease)
+
+Fixes after the 4.1.29 live report: partner HP panel style and stale HP, duplicated money after
+a wallet cocoon break, a mask shard picked up twice (host + client), and levers that were not
+synced (first lever in Greymoor). Protocol v15 unchanged (no new packets; additive fields only
+inside the existing `StateRevision` of lever `WorldEvent` packets).
+Build 0 warnings / 0 errors, xUnit 2663/2663, BindingCheck 64/7, exe checks 55 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.30-beta.
+
+Partner HP panel (top right) now uses the mod skin: rounded glass card (`SilksongSkin.DrawPanel`),
+soft shadow, left accent pill, pill-shaped HP/Silk bars, 220x92 metrics, 12-13 px text — the same
+surface as the F10 window cards and toasts (violet palette, transparent background).
+
+Partner HP no longer sticks at an old value after a death + respawn:
+- `HeroVitalsHooks.PostfixMaxHealth`: the respawn refill goes through `PlayerData.MaxHealth()`
+  (never `HeroController.AddHealth`), so the restored HP was never broadcast; it is now.
+- `HeroVitalsHooks.PostfixAddSilk` + 1 Hz reconcile in `VitalsSyncManager`: Silk gains and any
+  missed health/silk change reach the partner (death resets silk to 0).
+- `OnBenchRespawnCompleted` no longer broadcasts the still-zero HP from `ReadyForRespawn`.
+- Revive at partner / Rebind free / bench: explicit health broadcast after the restore and after
+  the direct-write fallback; `PostfixAddHealth` skips a swallowed call (`__runOriginal`).
+- `OnLocalMaxHealthUpgrade(newMax, currentHealth)`: the upgrade broadcasts the real restored HP
+  instead of the stale cached one; `OnSharedMaxHealthChanged` also raises `maxHealthBase`
+  (respawn resets `maxHealth` from the base).
+- Downed hero (spectator, Rebind down, fight watch) sends 0 HP; a death packet from the partner
+  zeroes their displayed HP/Silk (`VitalsSyncService.MarkRemotePeerDead`).
+
+Shared wallet / cocoon duplication (e.g. 2880 -> 5762 after a break):
+- `PeerHandshakeCoordinator`: on a non-resumed reseed a client keeps its unconfirmed currency
+  journal (`ResetCurrencyJournal(keepPending: true)`) and its local sequence
+  (`CarryLocalCurrencySequence`), so the host seed folds the pending death debit into the wallet
+  (`ApplyWalletSeed(pendingLocal)`) instead of restoring the pre-death amount while the cocoon
+  still holds it; the pending packets are re-sent once the peer is enabled.
+- `WalletCocoonController.OnLocalDeathStep` clamps the wallet part to the shared balance and
+  excludes/does not re-add `HeroController.pendingCocoonMoneyPool`; the delta uses the clamped
+  amount.
+- `ClearLocalCocoonFields` clears `pendingCocoonMoneyPool` and `PendingCocoonBreak` (a prepared
+  Return Cocoon item could pay the same cocoon twice).
+- The owner ignores a Spawn for its own cocoon relayed by a peer and never builds a mod replica
+  of its own cocoon; catch-up sends skip the peer's own entry.
+
+Mask shard (heart piece) and items:
+- `TryApplyPersistentState` Bool applies to a `PersistentBoolItem` that has `HasLoadedValue ==
+  false` (a shard room the guest has never collected): the host's `true` reached nobody before.
+- `FragmentHooks`: a pickup whose persistent key is already known collected is blocked at
+  `AddHeroInputBlocker` (piece marked collected, saved, broadcast; object switched off, no input
+  blocker added); an arrived keyed piece consumes the matching world object
+  (`FragmentPickupConsumer`).
+- Key/item/mask-piece/melody bools (`SharedSaveBoolPolicy.KeyItemBools`, +25 flags) are now sent
+  live as `ItemCategory.KeyItem` and polled every 0.25 s like abilities (were snapshot-only).
+
+Levers (Greymoor «Мрачная топь» and similar):
+- One-shot pulses (`Lever.doesNotActivate` — every `Lever` in greymoor_02/06/07/15/15b/16/20c)
+  never set `activated` and were lost when the peer was not in the room. Pulses are now recorded
+  per scene+object (`_leverPulses`), replayed in room catch-up and per-peer room replay, cached
+  as pending (up to 40 attempts instead of 3), and carry a per-origin token in the upper bits of
+  `StateRevision` (`EncodeLeverPulseRevision`) so replays are applied once
+  (`_appliedLeverPulseTokens`).
+- Scripted lever state actions (`SetActivatedInert*`, `JoinedLevers` group methods) are recorded
+  and replayed the same way; a refused cosmetic send is retried through `_cosmeticReplay` with
+  its `StateRevision` preserved.
+- `Lever.SetActivated(bool)` is hooked (`PostfixLeverSetActivated`, revision
+  `LeverSetActivatedRevision = 11`, skipped for `fromStart` / hit / group calls) and replayed via
+  `SetActivated()` in `RemoteApplyScope`.
+- `Lever_tk2d` fallback now mirrors `Execute()`: `Open()` + `"OPEN"` (was `Opened()` + "ACTIVATE").
+
+Not taken (needs live data / separate design): generic unhooked activators (`Trapdoor.*` called
+from FSMs, `TempGate`, `TimelineGate`, `HitResponse`, `BossStatueLever`, `Bubble*`, `SimpleButton`,
+`CrankPlat`, …), bell shrines (`BellShrineTuningFork*` / `BellShrineGateLock`),
+`PersistentPressurePlate` non-playerDataBool variant, `CollectableStackSync` hidden/seen fields
+(wire format change), Relics / Materium / Journal containers, resetting `_cosmeticHistory` on
+`JoinedLevers.ResetLevers`, and the theoretical case where the host already applied a guest
+debit whose receipt was lost (guest would fold it once more after the reseed).
 
 ## 4.1.29-beta / coopfix47 (20.12.2026, beta prerelease)
 

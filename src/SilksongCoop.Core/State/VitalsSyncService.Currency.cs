@@ -174,6 +174,25 @@ namespace SilksongCoop.Core.State
                 return (_sharedRosaries, _sharedShellShards);
         }
 
+        /// <summary>Sequence number that the next local currency packet will carry.</summary>
+        public uint LocalCurrencySequence
+        {
+            get { lock (_transactionLock) { return _currencySequence; } }
+        }
+
+        /// <summary>
+        /// Continues the local packet sequence after a wallet re-initialization that kept
+        /// unconfirmed pending packets, so resent packets and new ones stay monotonically
+        /// ordered for the peer's sequence watermark.
+        /// </summary>
+        public void CarryLocalCurrencySequence(uint sequence)
+        {
+            lock (_transactionLock)
+            {
+                if (sequence > _currencySequence) _currencySequence = sequence;
+            }
+        }
+
         public void SeedWallet(CurrencyType currency, int total, long pendingLocalDelta, long pendingRemoteDelta = 0)
         {
             int visible;

@@ -23,7 +23,16 @@ namespace SilksongCoop.Core.Progression
         public static readonly string[] KeyItemBools =
         {
             "simpleKey", "bellTowerKey", "cryptKey", "abbeyKey",
-            "boneBottomKey", "citadelCrestKey"
+            "boneBottomKey", "citadelCrestKey",
+            // Remaining key/item/mask-piece/melody flags that were only in the save but never
+            // shared: collected keys, purchased heart/spool pieces and melody unlocks.
+            "CollectedDockDemoKey", "HasSlabKeyA", "HasSlabKeyB", "HasSlabKeyC",
+            "CollectedDustCageKey", "collectedWardKey", "collectedWardBossKey", "collectedFortCellKey",
+            "PurchasedBonebottomHeartPiece", "purchasedGrindleSpoolPiece", "MerchantEnclaveSpoolPiece",
+            "pilgrimQuestSpoolCollected", "tookGreymoor17Spool",
+            "CollectedHeartFlower", "CollectedHeartCoral", "CollectedHeartHunter", "CollectedHeartClover",
+            "HasMelodyArchitect", "HasMelodyLibrarian", "HasMelodyConductor", "UnlockedMelodyLift",
+            "PurchasedArchitectKey", "MerchantEnclaveWardKey", "MerchantEnclaveSimpleKey", "PurchasedBaySimpleKey"
         };
 
         public static readonly string[] MapBools =

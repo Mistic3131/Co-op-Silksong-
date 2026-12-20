@@ -86,16 +86,38 @@ namespace SilksongCoop.Core.Protocol.Packets
         public const uint JoinedLeversResetRevision = 8;
         public const uint JoinedLeversForceResetRevision = 9;
         public const uint JoinedLeversPlayHitAnimRevision = 10;
+        /// <summary>Lever.SetActivated(bool fromStart:false) called by script/FSM (not a nail hit).</summary>
+        public const uint LeverSetActivatedRevision = 11;
 
-        /// <summary>True for a repeatable one-shot lever hit that must not be history-deduped/replayed.</summary>
+        /// <summary>Low byte of StateRevision for LeverActivated: the lever action/revision code.</summary>
+        public const uint LeverRevisionMask = 0xFF;
+        /// <summary>Bits above the low byte: per-origin idempotency token of a one-shot pulse.</summary>
+        public const uint LeverPulseTokenShift = 8;
+        public const uint MaxLeverPulseToken = 0x00FFFFFFu;
+
+        /// <summary>
+        /// Builds the StateRevision of a one-shot lever pulse: the low byte stays the pulse
+        /// revision (compatible with readers that only know revision 1) and the upper bits
+        /// carry a per-origin token so catch-up/replay copies of the same pulse are applied once.
+        /// </summary>
+        public static uint EncodeLeverPulseRevision(uint token) =>
+            TransientLeverRevision | ((token & MaxLeverPulseToken) << (int)LeverPulseTokenShift);
+
+        /// <summary>The lever action/revision code (low byte of StateRevision).</summary>
+        public uint LeverRevisionCode => StateRevision & LeverRevisionMask;
+
+        /// <summary>The idempotency token of a one-shot pulse (upper bits of StateRevision).</summary>
+        public uint LeverPulseToken => StateRevision >> (int)LeverPulseTokenShift;
+
+        /// <summary>True for a one-shot lever hit that may be replayed (idempotent by token).</summary>
         public bool IsTransientLeverPulse =>
-            EventType == WorldEventType.LeverActivated && StateRevision == TransientLeverRevision;
+            EventType == WorldEventType.LeverActivated && LeverRevisionCode == TransientLeverRevision;
 
         /// <summary>True for a scripted lever / lever-group state action encoded in StateRevision.</summary>
         public bool IsLeverStateAction =>
             EventType == WorldEventType.LeverActivated &&
-            StateRevision >= LeverInertOnRevision &&
-            StateRevision <= JoinedLeversPlayHitAnimRevision;
+            LeverRevisionCode >= LeverInertOnRevision &&
+            LeverRevisionCode <= LeverSetActivatedRevision;
 
         /// <summary>
         /// True for lever events that describe a one-shot pulse or a scripted state change:
