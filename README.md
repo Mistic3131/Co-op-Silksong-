@@ -18,7 +18,7 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.30-beta` / `coopfix48` (2026-12-20, beta prerelease) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.31-beta` / `coopfix49` (2026-12-20, beta prerelease) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
 | Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules, `0x69` HostScene (0x5F CoopSignal removed; protocol stays v15) |
 
@@ -53,23 +53,26 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
 ## Status
 
-- Version **4.1.30 / coopfix48**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
-- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2663/2663**,
-  BindingCheck **64 methods / 7 fields**, exe checks 55 / 8/8 / 33/33 / 50.
-- 4.1.30-beta: partner HP panel restyled to the mod's rounded glass skin and HP/Silk now follow
-  respawns (PlayerData.MaxHealth / AddSilk hooks, explicit revive/bench/Rebind broadcasts, dead
-  partner zeroed, 1 Hz reconcile); wallet cocoon duplication fixed (unconfirmed currency journal
-  and sequence survive a reseed, death cocoon delta clamped to the shared wallet,
-  pendingCocoonMoneyPool handled, own-cocoon relay ignored); mask shard / silk piece picked up
-  once (remote persistent bool applies without a loaded value, duplicate pickup blocked,
-  arrived piece consumes the world object, live key-item bool sync); levers: one-shot pulses and
-  scripted lever states recorded and replayed idempotently (Greymoor levers), refused sends
-  retried, `Lever.SetActivated` hook, `Lever_tk2d` fallback mirrors the hit path. It includes
-  4.1.29 (boss HP/phase from host, clone hitstop lag, code-review pass), 4.1.28 (fresh Down after
-  Freed, revive invulnerability, ShowHero renderer restore, cocoon re-show), 4.1.27 (rollback of
-  the 4.1.26 map markers / tint / `0x6A` packet) and 4.1.25-beta. A live session on the 4.1.30
-  tree is still to be played — treat 4.1.17 as the last public release.
-- Beta prerelease: [v4.1.30-beta (coopfix48)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.30-beta);
+- Version **4.1.31 / coopfix49**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2727/2727**,
+  BindingCheck **64 methods / 7 fields**, exe checks 55 / 8/8 / 36/36 / 50.
+- 4.1.31-beta: every lever-like activator is synced through the existing `LeverActivated`
+  packet (unlockable `Open`/`Opened`, `ActivatingBase`, trapdoor, temp gate, persistent
+  activator, simple button, temp/trap plates, binary switcher, harpoon ring, crank plat,
+  bell shrine group/gate lock, trap bridge/flip, cog cylinder, dial door, boss statue lever,
+  rosary cache); full item sync — Relics, MateriumCollected (Craftmetal «Tool Metal»),
+  journal kills, memento/reelbug deposits and item-bound ints travel as namespaced
+  `CollectableStackSync` entries and in the late-join snapshot; `KeyItemBools` extended by the
+  missing unique collectable bools (`CollectedToolMetal`, …), merchant/shop flags, lures and
+  27 fleas; `PersistentIntItem` applies without a loaded value. It includes 4.1.30 (partner HP
+  panel skin + HP/Silk after respawn, wallet cocoon duplication, mask shard/silk piece single
+  pickup, replayable lever pulses), 4.1.29 (boss HP/phase from host, clone hitstop lag),
+  4.1.28 (fresh Down after Freed, revive invulnerability, ShowHero renderer restore, cocoon
+  re-show), 4.1.27 (rollback of the 4.1.26 map markers / tint / `0x6A` packet) and
+  4.1.25-beta. A live session on the 4.1.31 tree is still to be played — treat 4.1.17 as the
+  last public release.
+- Beta prerelease: [v4.1.31-beta (coopfix49)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.31-beta);
+  previous beta: [v4.1.30-beta (coopfix48)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.30-beta);
   previous beta: [v4.1.29-beta (coopfix47)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.29-beta);
   previous beta: [v4.1.28-beta (coopfix46)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.28-beta);
   previous beta: [v4.1.27-beta (coopfix45)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.27-beta);

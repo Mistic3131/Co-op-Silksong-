@@ -89,11 +89,52 @@ namespace SilksongCoop.Core.Protocol.Packets
         /// <summary>Lever.SetActivated(bool fromStart:false) called by script/FSM (not a nail hit).</summary>
         public const uint LeverSetActivatedRevision = 11;
 
+        // ── Generic world-activator state actions (low byte of StateRevision) ─────────────
+        // Switches, plates, trapdoors, bells and unlockables that are not Lever subclasses
+        // travel as WorldEventType.LeverActivated with one of the codes below; an optional
+        // argument sits in bits 8..23 (EncodeWorldActionRevision).
+        public const uint UnlockableOpenRevision = 12;
+        public const uint UnlockableOpenedRevision = 13;
+        public const uint ActivatingBaseSetActiveRevision = 14;
+        public const uint TrapdoorOpenRevision = 15;
+        public const uint TrapdoorCloseRevision = 16;
+        public const uint TempGateBrokenRevision = 17;
+        public const uint PersistentActivatorActivateRevision = 18;
+        public const uint SimpleButtonDepressedRevision = 19;
+        public const uint SimpleButtonUnlockActivateRevision = 20;
+        public const uint TempPressurePlatePressRevision = 21;
+        public const uint TempPressurePlateRaiseRevision = 22;
+        public const uint BinarySwitcherToggleRevision = 23;
+        public const uint HarpoonSlideLockHeroOnRingRevision = 24;
+        public const uint HarpoonSliderActivateRingRevision = 25;
+        public const uint CrankPlatDoHitRevision = 26;
+        public const uint CrankPlatCompleteRevision = 27;
+        public const uint BellShrineGroupActivationRevision = 28;
+        public const uint BellShrineGroupCompletionRevision = 29;
+        public const uint BellShrineGatePlayRevision = 30;
+        public const uint TrapBridgeOpenRevision = 31;
+        public const uint TrapBridgeFlipReportOpenedRevision = 32;
+        public const uint CogCylinderCompleteRevision = 33;
+        public const uint DialDoorBridgeLeverHitRevision = 34;
+        public const uint BossStatueLeverToggleRevision = 35;
+        /// <summary>Highest world-action code recognised in StateRevision.</summary>
+        public const uint MaxWorldActionRevision = 35;
+
         /// <summary>Low byte of StateRevision for LeverActivated: the lever action/revision code.</summary>
         public const uint LeverRevisionMask = 0xFF;
         /// <summary>Bits above the low byte: per-origin idempotency token of a one-shot pulse.</summary>
         public const uint LeverPulseTokenShift = 8;
         public const uint MaxLeverPulseToken = 0x00FFFFFFu;
+        /// <summary>Bits 8..23 of a state action: optional argument (value, direction, flags).</summary>
+        public const uint WorldActionArgShift = 8;
+        public const uint WorldActionArgMask = 0xFFFFu;
+
+        /// <summary>StateRevision of a generic world-activator action: code | arg &lt;&lt; 8.</summary>
+        public static uint EncodeWorldActionRevision(uint code, uint arg = 0) =>
+            (code & LeverRevisionMask) | ((arg & WorldActionArgMask) << (int)WorldActionArgShift);
+
+        /// <summary>The optional argument of a generic world-activator action.</summary>
+        public uint WorldActionArg => (StateRevision >> (int)WorldActionArgShift) & WorldActionArgMask;
 
         /// <summary>
         /// Builds the StateRevision of a one-shot lever pulse: the low byte stays the pulse
@@ -113,11 +154,11 @@ namespace SilksongCoop.Core.Protocol.Packets
         public bool IsTransientLeverPulse =>
             EventType == WorldEventType.LeverActivated && LeverRevisionCode == TransientLeverRevision;
 
-        /// <summary>True for a scripted lever / lever-group state action encoded in StateRevision.</summary>
+        /// <summary>True for a scripted lever / world-activator state action encoded in StateRevision.</summary>
         public bool IsLeverStateAction =>
             EventType == WorldEventType.LeverActivated &&
             LeverRevisionCode >= LeverInertOnRevision &&
-            LeverRevisionCode <= LeverSetActivatedRevision;
+            LeverRevisionCode <= MaxWorldActionRevision;
 
         /// <summary>
         /// True for lever events that describe a one-shot pulse or a scripted state change:

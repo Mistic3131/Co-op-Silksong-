@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.31-beta (prerelease) | coopfix49 | 20.12 | every lever-like activator synced through the existing `LeverActivated` packet (action codes 12-35 + optional argument in `StateRevision` bits 8-23): unlockable props (`Open`/`Opened` of TimelineGate, ExtenderPlats, MovePlatform, CogEnergyTimeline, BounceBalloon*, skipping ones opened by a synced lever/plate/activator), `ActivatingBase`, `Trapdoor` open/close, `TempGate.SetBroken`, `PersistentActivator`, `SimpleButton`, temp/trap pressure plates, binary switcher, harpoon slide lock/ring slider, `CrankPlat`, bell shrine group/gate lock, trap bridge (incl. flip), cog cylinder, dial door bridge, boss statue lever, rosary cache hit (`SaveState`); persistent plates no longer filtered by `playerDataBool`; full item sync: Relics, MateriumCollected (Craftmetal `Tool Metal` entry), journal kills (max), memento/reelbug deposits, item-bound ints (`ToolKitUpgrades`, `ToolPouchUpgrades`, `attunement`, `QuillState`) ride `CollectableStackSync` as namespaced `@relic:`/`@materium:`/`@memento:`/`@reelbug:`/`@journal:`/`@pdint:` entries (also in the late-join snapshot); `KeyItemBools` extended by the missing collectable unique bools (`CollectedToolMetal` etc.), shop/merchant flags, `ConstructedMaterium`, `DeskPlacedRelicList`, lures and 27 fleas; `PersistentItem<int>` apply no longer requires a loaded value; unlockable `Open` depth finalizer only undoes on exception |
 | 4.1.30-beta (prerelease) | coopfix48 | 20.12 | partner HP panel restyled with the shared rounded glass skin (shadow, rounded panel, accent pill, pill bars) and HP/Silk now refresh after a bench/team-wipe respawn (PlayerData.MaxHealth and HeroController.AddSilk hooks, explicit revive/bench/rebind broadcasts, dead-peers zeroed on death packets, max-health base follows, 1 Hz safety reconcile); wallet cocoon duplication fixes (unconfirmed currency journal and sequence survive a non-resumed reseed, death cocoon delta clamped to the shared wallet, pendingCocoonMoneyPool excluded and cleared, own-cocoon Spawn relay ignored, no owner replica); mask shard / silk piece single pickup (remote persistent bool now applies to items without a loaded value, duplicate pickup blocked at AddHeroInputBlocker, arrived keyed pieces consume the world object, live key-item/piece/melody bool sync + poll); levers: one-shot pulses recorded per scene and replayed (idempotent token in StateRevision), scripted lever state actions recorded for catch-up, refused cosmetic sends retried, pending lever pulses kept longer, Lever.SetActivated hook, Lever_tk2d fallback uses Open/"OPEN" |
 | 4.1.29-beta (prerelease) | coopfix47 | 20.12 | live report + full code review: boss HP and phase now always follow the host (a live boss sync target is sent every snapshot tick, the client takes the host value for it even after a local hit - forceHost); the partner clone no longer lags/sinks through the floor when the sender takes damage (interpolation clock re-anchors after a hitstop, no extrapolation from a frozen/stale snapshot); review fixes: reliable-queue order on a failed send, rate-limiter leak on peer disconnect, log-redactor timeout guard, quest-sync PlayerData guard, rebind watch/win invulnerability + ShowHero parent-slash check + dispose restore, late-join cancel/reconnect keep the in-flight jump recovery, wallet-seed capture reset on resume, boss fight reset on leaving the room, cocoon catch-up retry, map marker teardown, auto-save bind throttle, transform-refusal log throttle |
 | 4.1.28-beta (prerelease) | coopfix46 | 19.12 | fixes after the 4.1.27 live test: a fresh Down right after a Freed is accepted (Flags bit `DownFresh`) so the freed friend gets a new cocoon instead of being dropped by the host's grace; a freed hero gets the revive invulnerability window (2.5 s) instead of the short hit window; `ShowHero` restores only the renderers it hid (no more nail-slash meshes woken up — the frozen slash around the hero after any revive); a partner's cocoon is shown again if its object was unloaded; the late-join give-up clock pauses while the guest cannot move |
@@ -52,6 +53,80 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.31-beta / coopfix49 (20.12.2026, beta prerelease)
+
+Follow-up to the 4.1.30 request "every lever and every pickup item must be synced": the
+non-lever activators and all item containers that were still missing. Protocol v15 unchanged
+(no new packets: activator actions reuse `WorldEventType.LeverActivated` with action codes
+12-35 in the low byte of `StateRevision` and an optional 16-bit argument in bits 8-23;
+item containers reuse `CollectableStackSync` with namespaced item names).
+Build 0 warnings / 0 errors, xUnit 2727/2727, BindingCheck 64/7, exe checks 55 / 8/8 / 36/36 / 50.
+
+Generic world activators (`WorldEventPacket`, `WorldSyncHooks`, `EnemySyncController.World`):
+- New action codes `UnlockableOpenRevision` 12 … `BossStatueLeverToggleRevision` 35,
+  `EncodeWorldActionRevision(code, arg)`, `WorldActionArg`; `IsLeverStateAction` accepts the
+  whole range. Lasting states are recorded per object/scene (`_leverStateActions`) for room
+  catch-up; transient presses/hits are sent live only.
+- `InstallUnlockableOpenHooks`: one shared prefix/postfix/finalizer on every concrete
+  `UnlockablePropBase` subclass that declares `Open()` (TimelineGate, ExtenderPlatsController,
+  MovePlatform, CogEnergyTimeline, BounceBalloon, BounceBalloonCrane; `Gate` and `BellBench`
+  keep their own channels). Open() calls that come from a lever/plate/activator connected to
+  the prop (`unlockables` / `connectedGates`) are skipped so the owner event is not replayed
+  twice; nested Opens are collapsed by depth; the finalizer decrements only on exception.
+- `ActivatingBase.SetActive`, `Trapdoor.InternalOpenDoor` / `CloseDoorCustom`,
+  `TempGate.SetBroken`, `PersistentActivator.Activate` (+ immediate `SaveState`),
+  `SimpleButton.SetDepressed` / `UnlockActivate`, `TempPressurePlate.Activate` / `Raised`,
+  `PressurePlateBinarySwitcher.Toggle`, `TrapPressurePlate.OnInsideStateChanged`,
+  `HarpoonRingSlideLock.HeroOnRing`, `HarpoonRingSlider.ActivateRing`, `CrankPlat.DoHit` /
+  `SetComplete`, `BellShrineTuningForkGroup.DoActivation` / `DoCompletion`,
+  `BellShrineGateLock.StartedPlaying` / `StoppedPlaying`, `TrapBridge.Open`,
+  `TrapBridgeFlip.ReportOpened`, `CogCylinderPuzzle.SetComplete`,
+  `DialDoorBridge.OnLeverHitDelayed`, `BossStatueLever.OnTriggerEnter2D` (statue toggle),
+  `RosaryCache.Hit` (calls `SaveState` so the int persistent channel carries the hit state).
+- `PostfixPersistentPressurePlateActivate` broadcasts for both plate variants (no
+  `playerDataBool` filter).
+- `TryApplyPersistentState` Int branch no longer requires `HasLoadedValue` for a found
+  `PersistentIntItem` (same as the Bool branch since 4.1.30).
+
+Item containers and pickup items (`SharedSaveBoolPolicy`, `CollectableContainerHooks`,
+`InventoryApplicationCoordinator`, `SilksongCoopPlugin.GameBindings`):
+- `KeyItemBools` extended by 57 verified `PlayerData` bools: the collectable unique bools
+  (`CollectedToolMetal` — Craftmetal "Tool Metal"/«руда», `CollectedCommonSpine`,
+  `CollectedMementoGrey`, `CollectedMementoSprintmaster`, `collectedGiantGullRemains`,
+  `collectedPirateLodestone`, `collectedBayKelpPsalmCylinder`, `CompletedRedMemory`),
+  `ConstructedMaterium`, `DeskPlacedRelicList`, `HasLocketLure`, `hasLavaLure`, the
+  merchant/shop flags (`MerchantEnclave*`, `Purchased*`/`purchased*` 19 names) and 27
+  `SavedFlea_*` fleas. Existing poll (`PollSharedBools`, 0.25 s), `SetBool` hook, live
+  `ItemUnlockPacket(KeyItem)` and the late-join snapshot now carry them; this stops the
+  partner's `CollectableItemBasic.CanGetMore()` from allowing a second pickup of Craftmetal
+  and unlocks Materium entries gated on those bools.
+- New `CollectableContainerHooks.Install(harmony)` (called from `GameBindings`):
+  - `SerializableNamedList<…>.SetData` of `CollectableRelicsData` → `@relic:<name>` mask
+    (bit0 IsCollected, bit1 IsDeposited, bit2 HasSeenInRelicBoard);
+  - `MateriumItemsData.SetData` → `@materium:<name>` (bit0 IsCollected, bit1 HasSeen);
+  - `BasicCollectionBoardData.SetData` → `@memento:<name>` / `@reelbug:<name>` (reference
+    check against `PlayerData.MementosDeposited` / `ReelbugsDeposited`, bit0 IsDeposited,
+    bit1 HasSeen);
+  - `EnemyJournalKillData.RecordKillData` → `@journal:<name>` = Kills;
+  - `PlayerData.SetInt` for `ToolKitUpgrades`, `ToolPouchUpgrades`, `attunement`,
+    `QuillState` → `@pdint:<name>`.
+- `ProcessRemoteCollectableStack` routes `@…` entries to `TryApplyNamespacedItemEntry`
+  (Relics, MateriumCollected, both deposit boards, journal kills raised with max(), allowlisted
+  ints via reflection); unknown `@…` namespaces are consumed, ordinary names still go to
+  `PlayerData.Collectables`. One over-long name would fail validation, so senders skip names
+  that exceed 64 chars.
+- `TrySendCollectableStacks` (late-join snapshot) appends the container entries with
+  `AppendItemContainerSnapshot`.
+- WalletPumpChecks gained coordinator-level tests for namespaced apply, the snapshot and edge
+  cases; `CoopFix49Tests.cs` adds source/contract guards; `SharedSaveBoolPolicyTests` and
+  `LeverSyncTests` updated. `PluginShim.cs` in WalletPumpChecks gained the container stubs and
+  the four int fields.
+- Not taken: `Collectables.AmountWhileHidden`/`IsSeenMask` (still needs a wire change of
+  `CollectableStackSync`), `Journal.HasBeenSeen` (cosmetic "new" dot), `seenMateriumMsg`/
+  `seenJournalMsg`/`HasSeenGeo*` popup flags, `ToolLiquids`/equip loadout, `mossBerryValueList`,
+  `Breakable`-spawned ore drops (the node break itself is already synced; the unique bool and
+  stack now match).
 
 ## 4.1.30-beta / coopfix48 (20.12.2026, beta prerelease)
 

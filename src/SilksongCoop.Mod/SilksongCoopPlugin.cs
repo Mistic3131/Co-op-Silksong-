@@ -1,4 +1,4 @@
-﻿// ============================================================================
+// ============================================================================
 // SilksongCoopPlugin.cs - Main BepInEx plugin entry point for Silksong Co-op.
 // Coordinates session state, networking transports, vitals and inventory
 // synchronization, spectator & death lifecycle, and remote player cloning.
@@ -46,7 +46,7 @@ namespace SilksongCoop.Mod
         #region Plugin Constants and Static Members
         public const string PluginGuid = "com.silksong.coop";
         public const string PluginName = "Silksong Co-op Multiplayer";
-        public const string PluginVersion = "4.1.30";
+        public const string PluginVersion = "4.1.31";
 
         public static SilksongCoopPlugin? Instance { get; private set; }
         /// <summary>

@@ -173,12 +173,43 @@ public sealed class PlayerData
         if (value) _bools.Add(name);
         else _bools.Remove(name);
     }
+    // These four mirror real PlayerData int fields: the production receiver writes them via
+    // reflection (typeof(PlayerData).GetField), so the shim exposes them as real fields too.
+    public int ToolKitUpgrades;
+    public int ToolPouchUpgrades;
+    public int attunement;
+    public int QuillState;
     private readonly Dictionary<string, int> _ints = new(StringComparer.Ordinal);
-    public int GetInt(string name) => _ints.TryGetValue(name, out int v) ? v : 0;
-    public void SetInt(string name, int value) => _ints[name] = value;
+    public int GetInt(string name)
+    {
+        switch (name)
+        {
+            case "ToolKitUpgrades": return ToolKitUpgrades;
+            case "ToolPouchUpgrades": return ToolPouchUpgrades;
+            case "attunement": return attunement;
+            case "QuillState": return QuillState;
+        }
+        return _ints.TryGetValue(name, out int v) ? v : 0;
+    }
+    public void SetInt(string name, int value)
+    {
+        switch (name)
+        {
+            case "ToolKitUpgrades": ToolKitUpgrades = value; return;
+            case "ToolPouchUpgrades": ToolPouchUpgrades = value; return;
+            case "attunement": attunement = value; return;
+            case "QuillState": QuillState = value; return;
+        }
+        _ints[name] = value;
+    }
     public string? BenchRespawnMarker { get; private set; }
     public void SetBenchRespawn(string marker, string scene, int type, bool facingRight) => BenchRespawnMarker = marker;
     public CollectableItemsData Collectables { get; } = new();
+    public CollectableRelicsData Relics = new();
+    public MateriumItemsData MateriumCollected = new();
+    public BasicCollectionBoardData MementosDeposited = new();
+    public BasicCollectionBoardData ReelbugsDeposited = new();
+    public EnemyJournalKillData EnemyJournalKillData = new();
     public HashSet<string> scenesEncounteredBench = new(StringComparer.Ordinal);
     public HashSet<string> scenesEncounteredCocoon = new(StringComparer.Ordinal);
     public FastTravelLocationData DiscoveredLocations = new();
@@ -201,6 +232,42 @@ public sealed class CollectableItemsData
     public void SetData(string name, Data data) => _data[name] = data;
     public List<string> GetValidNames(Func<Data, bool>? predicate = null) => new List<string>(_data.Keys);
     public IEnumerable<KeyValuePair<string, Data>> Enumerate() => _data;
+}
+
+public sealed class CollectableRelicsData
+{
+    public struct Data { public bool IsCollected; public bool IsDeposited; public bool HasSeenInRelicBoard; }
+    private readonly Dictionary<string, Data> _data = new(StringComparer.Ordinal);
+    public Data GetData(string name) => _data.TryGetValue(name, out var d) ? d : default;
+    public void SetData(string name, Data data) => _data[name] = data;
+    public IEnumerable<KeyValuePair<string, Data>> Enumerate() => _data;
+}
+
+public sealed class MateriumItemsData
+{
+    public struct Data { public bool IsCollected; public bool HasSeenInRelicBoard; }
+    private readonly Dictionary<string, Data> _data = new(StringComparer.Ordinal);
+    public Data GetData(string name) => _data.TryGetValue(name, out var d) ? d : default;
+    public void SetData(string name, Data data) => _data[name] = data;
+    public IEnumerable<KeyValuePair<string, Data>> Enumerate() => _data;
+}
+
+public sealed class BasicCollectionBoardData
+{
+    public struct Data { public bool IsDeposited; public bool HasSeenInRelicBoard; }
+    private readonly Dictionary<string, Data> _data = new(StringComparer.Ordinal);
+    public Data GetData(string name) => _data.TryGetValue(name, out var d) ? d : default;
+    public void SetData(string name, Data data) => _data[name] = data;
+    public IEnumerable<KeyValuePair<string, Data>> Enumerate() => _data;
+}
+
+public sealed class EnemyJournalKillData
+{
+    public struct KillData { public int Kills; public bool HasBeenSeen; }
+    private readonly Dictionary<string, KillData> _dictionary = new(StringComparer.Ordinal);
+    public Dictionary<string, KillData> Dictionary => _dictionary;
+    public void RecordKillData(string journalRecordName, KillData killData) => _dictionary[journalRecordName] = killData;
+    public KillData GetKillData(string journalRecordName) => _dictionary.TryGetValue(journalRecordName, out var d) ? d : default;
 }
 
 public sealed class CollectableItem
@@ -421,6 +488,19 @@ namespace SilksongCoop.Mod.Hooks
         public static bool IsAllowedSaveBool(string itemId, ItemCategory category) =>
             (itemId == "hasWalljump" && category == ItemCategory.Ability) ||
             (itemId == "simpleKey" && category == ItemCategory.KeyItem);
+    }
+
+    // Mirrors the production constants of the same name (the hook install itself needs Harmony
+    // and is not compiled into this harness).
+    public static class CollectableContainerHooks
+    {
+        public const string RelicPrefix = "@relic:";
+        public const string MateriumPrefix = "@materium:";
+        public const string MementoPrefix = "@memento:";
+        public const string ReelbugPrefix = "@reelbug:";
+        public const string JournalPrefix = "@journal:";
+        public const string PdIntPrefix = "@pdint:";
+        public static readonly string[] SyncedPlayerDataInts = { "ToolKitUpgrades", "ToolPouchUpgrades", "attunement", "QuillState" };
     }
 }
 

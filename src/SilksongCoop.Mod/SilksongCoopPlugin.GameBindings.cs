@@ -99,6 +99,7 @@ namespace SilksongCoop.Mod
                     WorldSyncHooks.InstallExtraWorldHooks(harmony);
                     ProgressionHooks.Install(harmony);
                     SharedVariableHooks.Install(harmony);
+                    CollectableContainerHooks.Install(harmony);
                     SilksongCoop.Mod.Coordinators.InventoryApplicationCoordinator.FragmentPickupConsumer =
                         FragmentHooks.ConsumeFragmentPickupInScene;
                 }

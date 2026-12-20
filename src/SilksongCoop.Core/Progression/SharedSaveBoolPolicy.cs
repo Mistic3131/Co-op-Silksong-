@@ -32,7 +32,30 @@ namespace SilksongCoop.Core.Progression
             "pilgrimQuestSpoolCollected", "tookGreymoor17Spool",
             "CollectedHeartFlower", "CollectedHeartCoral", "CollectedHeartHunter", "CollectedHeartClover",
             "HasMelodyArchitect", "HasMelodyLibrarian", "HasMelodyConductor", "UnlockedMelodyLift",
-            "PurchasedArchitectKey", "MerchantEnclaveWardKey", "MerchantEnclaveSimpleKey", "PurchasedBaySimpleKey"
+            "PurchasedArchitectKey", "MerchantEnclaveWardKey", "MerchantEnclaveSimpleKey", "PurchasedBaySimpleKey",
+            // Collectable side-effect unique bools (Craftmetal "Tool Metal" and friends). The
+            // stack channel copies Collectables[name].Amount only; without these bools the
+            // partner's CollectableItemBasic.CanGetMore() stayed true and the pickup could be
+            // collected again, and Materium entries gated on them stayed locked.
+            "CollectedToolMetal", "CollectedCommonSpine", "CollectedMementoGrey", "CollectedMementoSprintmaster",
+            "collectedGiantGullRemains", "collectedPirateLodestone", "collectedBayKelpPsalmCylinder",
+            "ConstructedMaterium", "DeskPlacedRelicList", "HasLocketLure", "hasLavaLure", "CompletedRedMemory",
+            // Merchant / shop purchase flags: previously only the live ShopPurchasePacket carried
+            // them, so a late joiner (and their catalogue) missed everything bought before.
+            "MerchantEnclaveShellFragment", "MerchantEnclaveSocket", "MerchantEnclaveToolMetal",
+            "PurchasedArchitectToolKit", "PurchasedBayMemoryLocket", "PurchasedBayTreasureTracker",
+            "PurchasedBelltownMemoryLocket", "PurchasedBelltownShellFragment", "PurchasedBelltownSpoolSegment",
+            "PurchasedBelltownToolPouch", "PurchasedBonebottomFaithToken", "PurchasedBonebottomToolMetal",
+            "PurchasedForgeToolKit", "purchasedGrindleMemoryLocket", "purchasedGrindleSimpleKey",
+            "purchasedGrindleToolKit", "PurchasedPilgrimsRestMemoryLocket", "PurchasedPilgrimsRestToolPouch",
+            // Rescued fleas (SavedFleasCount is derived from these).
+            "SavedFlea_Ant_03", "SavedFlea_Belltown_04", "SavedFlea_Bone_06", "SavedFlea_Bone_East_05",
+            "SavedFlea_Bone_East_10_Church", "SavedFlea_Bone_East_17b", "SavedFlea_Coral_24", "SavedFlea_Coral_35",
+            "SavedFlea_Crawl_06", "SavedFlea_Dock_03d", "SavedFlea_Dock_16", "SavedFlea_Dust_09",
+            "SavedFlea_Dust_12", "SavedFlea_Greymoor_06", "SavedFlea_Greymoor_15b", "SavedFlea_Library_01",
+            "SavedFlea_Library_09", "SavedFlea_Peak_05c", "SavedFlea_Shadow_10", "SavedFlea_Shadow_28",
+            "SavedFlea_Shellwood_03", "SavedFlea_Slab_06", "SavedFlea_Slab_Cell", "SavedFlea_Song_11",
+            "SavedFlea_Song_14", "SavedFlea_Under_21", "SavedFlea_Under_23"
         };
 
         public static readonly string[] MapBools =

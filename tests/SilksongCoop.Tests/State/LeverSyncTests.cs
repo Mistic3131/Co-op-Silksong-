@@ -128,7 +128,31 @@ namespace SilksongCoop.Tests
                 WorldEventPacket.JoinedLeversResetRevision,
                 WorldEventPacket.JoinedLeversForceResetRevision,
                 WorldEventPacket.JoinedLeversPlayHitAnimRevision,
-                WorldEventPacket.LeverSetActivatedRevision
+                WorldEventPacket.LeverSetActivatedRevision,
+                WorldEventPacket.UnlockableOpenRevision,
+                WorldEventPacket.UnlockableOpenedRevision,
+                WorldEventPacket.ActivatingBaseSetActiveRevision,
+                WorldEventPacket.TrapdoorOpenRevision,
+                WorldEventPacket.TrapdoorCloseRevision,
+                WorldEventPacket.TempGateBrokenRevision,
+                WorldEventPacket.PersistentActivatorActivateRevision,
+                WorldEventPacket.SimpleButtonDepressedRevision,
+                WorldEventPacket.SimpleButtonUnlockActivateRevision,
+                WorldEventPacket.TempPressurePlatePressRevision,
+                WorldEventPacket.TempPressurePlateRaiseRevision,
+                WorldEventPacket.BinarySwitcherToggleRevision,
+                WorldEventPacket.HarpoonSlideLockHeroOnRingRevision,
+                WorldEventPacket.HarpoonSliderActivateRingRevision,
+                WorldEventPacket.CrankPlatDoHitRevision,
+                WorldEventPacket.CrankPlatCompleteRevision,
+                WorldEventPacket.BellShrineGroupActivationRevision,
+                WorldEventPacket.BellShrineGroupCompletionRevision,
+                WorldEventPacket.BellShrineGatePlayRevision,
+                WorldEventPacket.TrapBridgeOpenRevision,
+                WorldEventPacket.TrapBridgeFlipReportOpenedRevision,
+                WorldEventPacket.CogCylinderCompleteRevision,
+                WorldEventPacket.DialDoorBridgeLeverHitRevision,
+                WorldEventPacket.BossStatueLeverToggleRevision
             };
 
             byte[] buffer = new byte[160];
@@ -168,10 +192,15 @@ namespace SilksongCoop.Tests
 
             Assert.False(Make(WorldEventType.LeverActivated, 0).IsLeverStateAction);
             Assert.False(Make(WorldEventType.LeverActivated, 1).IsLeverStateAction);
-            Assert.False(Make(WorldEventType.LeverActivated, 12).IsLeverStateAction);
+            // 12 is the first generic world-activator action code (UnlockableOpenRevision),
+            // 35 the last one; 36 is outside the known range and is treated as a plain lever event.
+            Assert.True(Make(WorldEventType.LeverActivated, WorldEventPacket.UnlockableOpenRevision).IsLeverStateAction);
+            Assert.True(Make(WorldEventType.LeverActivated, WorldEventPacket.MaxWorldActionRevision).IsLeverStateAction);
+            Assert.False(Make(WorldEventType.LeverActivated, WorldEventPacket.MaxWorldActionRevision + 1).IsLeverStateAction);
             Assert.False(Make(WorldEventType.GateOpened, WorldEventPacket.JoinedLeversResetRevision).IsLeverStateAction);
             Assert.False(Make(WorldEventType.LeverActivated, 0).IsNonHistoryLeverEvent);
             Assert.True(Make(WorldEventType.LeverActivated, 1).IsNonHistoryLeverEvent);
+            Assert.True(Make(WorldEventType.LeverActivated, WorldEventPacket.UnlockableOpenRevision).IsNonHistoryLeverEvent);
         }
 
         [Fact]

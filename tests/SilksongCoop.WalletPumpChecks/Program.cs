@@ -56,7 +56,10 @@ internal static partial class Program
             ("Issue 3: local bench rest clears older deferred remote bench", LocalBenchClearsDeferredRemoteBench),
             ("Late join receives the latest guest bench after that guest leaves", GuestBenchIncludedForNewPeer),
             ("Issue 8: packet router forwards sender identity to DesyncDetector", RouterForwardsSenderToDesyncDetector),
-            ("Issue 9: KeypadEnter maps to numpadEnterKey in New Input System", KeypadEnterMapsToNumpadEnterKey)
+            ("Issue 9: KeypadEnter maps to numpadEnterKey in New Input System", KeypadEnterMapsToNumpadEnterKey),
+            ("Item containers: namespaced CollectableStackSync entries apply to Relics/Materium/journal/boards/ints", ItemContainersApply),
+            ("Item containers: initial snapshot carries the task container entries", ItemContainerSnapshot),
+            ("Item containers: unknown namespaced names and over-long keys are ignored, ordinary stacks still apply", ItemContainerEdgeCases)
         };
 
         int passed = 0;
@@ -895,6 +898,102 @@ internal static partial class Program
             Require(packet.Category == ItemCategory.Ability && packet.TransactionId == transaction,
                 "The original delivery and the snapshot must keep the same category and GUID.");
         }
+    }
+
+    private static void ItemContainersApply()
+    {
+        using var fixture = new Fixture();
+        var pd = PlayerData.instance!;
+
+        string[] names =
+        {
+            "@relic:Weaver Totem Witch", "@materium:Tool Metal", "@memento:Memento Garmond",
+            "@reelbug:Reelbug 01", "@journal:Moss Mother", "@pdint:ToolKitUpgrades", "Tool Metal"
+        };
+        var amounts = new[] { 1 | 2 | 4, 1, 1 | 2, 2, 5, 3, 4 };
+        var packet = new CollectableStackSyncPacket
+        {
+            Header = new PacketHeader(PacketType.CollectableStackSync, NetworkChannels.Currency, 0, 0),
+            Entries = names.Select((name, i) => new CollectableStackEntry { ItemName = name, Amount = amounts[i] }).ToArray(),
+            Count = names.Length
+        };
+        Require(PacketValidator.ValidateCollectableStackSync(packet), "Namespaced entries must validate.");
+        fixture.Inventory.ProcessRemoteCollectableStack(packet);
+
+        var relic = pd.Relics.GetData("Weaver Totem Witch");
+        Require(relic.IsCollected && relic.IsDeposited && relic.HasSeenInRelicBoard, "Relic bit mask must be applied.");
+        Require(pd.MateriumCollected.GetData("Tool Metal").IsCollected, "Materium IsCollected must be applied.");
+        var memento = pd.MementosDeposited.GetData("Memento Garmond");
+        Require(memento.IsDeposited && memento.HasSeenInRelicBoard, "Memento deposit mask must be applied.");
+        var reelbug = pd.ReelbugsDeposited.GetData("Reelbug 01");
+        Require(!reelbug.IsDeposited && reelbug.HasSeenInRelicBoard, "Reelbug seen bit must be applied.");
+        Require(pd.EnemyJournalKillData.GetKillData("Moss Mother").Kills == 5, "Journal kills must be applied.");
+        Require(pd.GetInt("ToolKitUpgrades") == 3, "Item-bound PlayerData int must be applied.");
+        Require(pd.Collectables.GetData("Tool Metal").Amount == 4, "An ordinary collectable name must still go to Collectables.");
+
+        // Journal kills only grow.
+        var lower = new CollectableStackSyncPacket
+        {
+            Header = new PacketHeader(PacketType.CollectableStackSync, NetworkChannels.Currency, 0, 0),
+            Entries = new[] { new CollectableStackEntry { ItemName = "@journal:Moss Mother", Amount = 2 } },
+            Count = 1
+        };
+        fixture.Inventory.ProcessRemoteCollectableStack(lower);
+        Require(pd.EnemyJournalKillData.GetKillData("Moss Mother").Kills == 5, "A lower journal kill count must not reduce the local count.");
+    }
+
+    private static void ItemContainerSnapshot()
+    {
+        using var fixture = new Fixture();
+        var pd = PlayerData.instance!;
+        pd.Relics.SetData("Seal Chit Ward Corpse", new CollectableRelicsData.Data { IsCollected = true });
+        pd.MateriumCollected.SetData("Tool Metal", new MateriumItemsData.Data { IsCollected = true });
+        pd.MementosDeposited.SetData("Memento Seth", new BasicCollectionBoardData.Data { IsDeposited = true });
+        pd.ReelbugsDeposited.SetData("Reelbug 02", new BasicCollectionBoardData.Data { HasSeenInRelicBoard = true });
+        pd.EnemyJournalKillData.RecordKillData("Moss Mother", new EnemyJournalKillData.KillData { Kills = 7 });
+        pd.SetInt("ToolPouchUpgrades", 2);
+        pd.Collectables.SetData("Tool Metal", new CollectableItemsData.Data { Amount = 3 });
+
+        Require(fixture.Inventory.BroadcastInitialInventory(B), "Initial inventory snapshot must be sent.");
+        var entries = new List<CollectableStackEntry>();
+        foreach (var attempt in fixture.Transport.Attempts.Where(a => a.Type == PacketType.CollectableStackSync && a.Accepted))
+        {
+            var reader = new PacketReader(attempt.Data);
+            var packet = CollectableStackSyncPacket.Deserialize(ref reader);
+            for (int i = 0; i < packet.Count; i++) entries.Add(packet.Entries[i]);
+        }
+        Require(entries.Any(e => e.ItemName == "@relic:Seal Chit Ward Corpse" && e.Amount == 1), "Snapshot must carry collected relics.");
+        Require(entries.Any(e => e.ItemName == "@materium:Tool Metal" && e.Amount == 1), "Snapshot must carry the Materium catalogue.");
+        Require(entries.Any(e => e.ItemName == "@memento:Memento Seth" && e.Amount == 1), "Snapshot must carry memento deposits.");
+        Require(entries.Any(e => e.ItemName == "@reelbug:Reelbug 02" && e.Amount == 2), "Snapshot must carry reelbug seen/deposit bits.");
+        Require(entries.Any(e => e.ItemName == "@journal:Moss Mother" && e.Amount == 7), "Snapshot must carry journal kills.");
+        Require(entries.Any(e => e.ItemName == "@pdint:ToolPouchUpgrades" && e.Amount == 2), "Snapshot must carry item-bound ints.");
+        Require(entries.Any(e => e.ItemName == "Tool Metal" && e.Amount == 3), "Snapshot must still carry ordinary stacks.");
+        Require(entries.All(e => e.ItemName.Length <= PacketValidator.MaxCollectableItemNameLength), "Every snapshot entry must fit the wire limit.");
+    }
+
+    private static void ItemContainerEdgeCases()
+    {
+        using var fixture = new Fixture();
+        var pd = PlayerData.instance!;
+        var packet = new CollectableStackSyncPacket
+        {
+            Header = new PacketHeader(PacketType.CollectableStackSync, NetworkChannels.Currency, 0, 0),
+            Entries = new[]
+            {
+                new CollectableStackEntry { ItemName = "@unknown:Whatever", Amount = 1 },
+                new CollectableStackEntry { ItemName = "@pdint:geo", Amount = 999999 },
+                new CollectableStackEntry { ItemName = "@relic:", Amount = 1 },
+                new CollectableStackEntry { ItemName = "@journal:Nope", Amount = 3 },
+                new CollectableStackEntry { ItemName = "@materium:Tool Metal", Amount = 1 }
+            },
+            Count = 5
+        };
+        fixture.Inventory.ProcessRemoteCollectableStack(packet);
+        Require(pd.geo == 40, "A non-allowlisted PlayerData int must never be written.");
+        Require(pd.Collectables.GetData("@unknown:Whatever").Amount == 0, "Unknown namespaced keys must not reach Collectables.");
+        Require(pd.EnemyJournalKillData.GetKillData("Nope").Kills == 3, "Journal entry must be created by a namespaced key.");
+        Require(pd.MateriumCollected.GetData("Tool Metal").IsCollected, "Entries after an unknown key must still apply.");
     }
 
     private static void QuestGuestFlagIncludedForNewPeer()

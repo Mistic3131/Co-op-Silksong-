@@ -566,6 +566,50 @@ namespace SilksongCoop.Mod.State
             }
         }
 
+        /// <summary>
+        /// Broadcasts a generic world-activator action (unlockable Open, trapdoor, temp gate,
+        /// simple button, temp/trap pressure plate, binary switcher, harpoon ring, crank plat,
+        /// bell shrine group/gate lock, trap bridge, cog cylinder, dial door, boss statue lever).
+        /// Same packet as lever state actions: code in the low byte of StateRevision, optional
+        /// argument in bits 8..23. Lasting states are recorded per object/scene for room
+        /// catch-up; transient states (press/hit pulses) are sent live only.
+        /// </summary>
+        public void OnLocalActivatorStateEvent(Transform? transform, uint revision, uint arg = 0,
+            bool recordForReplay = true)
+        {
+            try
+            {
+                if (transform == null) return;
+                if (revision < WorldEventPacket.UnlockableOpenRevision ||
+                    revision > WorldEventPacket.MaxWorldActionRevision)
+                    return;
+
+                ulong key = WorldObjectKey.ComputeFresh(transform);
+                if (key == 0) return;
+                var packet = new WorldEventPacket
+                {
+                    Header = new PacketHeader(PacketType.WorldEvent, WorldChannel, ++_packetSequence, NetworkClock.NowMs),
+                    ObjectKey = key,
+                    OriginScene = transform.gameObject.scene.name,
+                    EventType = WorldEventType.LeverActivated,
+                    PositionX = transform.position.x,
+                    PositionY = transform.position.y,
+                    StateRevision = WorldEventPacket.EncodeWorldActionRevision(revision, arg),
+                    OriginPeerId = _plugin?.ActiveTransport?.LocalPeerId.Value ?? 0UL
+                };
+
+                if (recordForReplay) RememberLeverStateAction(packet);
+
+                if (_plugin?.SessionState?.IsConnected != true) return;
+                if (packet.OriginPeerId == 0UL) return;
+                if (!SendCosmeticPacket(packet)) _cosmeticReplay.Enqueue(packet);
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[EnemySync] Failed sending activator action {revision}: {ex.Message}");
+            }
+        }
+
         // ── Replayable one-shot lever pulses and scripted lever state actions ────────────
         // Lever.doesNotActivate levers (every Lever in the Greymoor scenes and the Trapdoor
         // levers) never set `activated`, so the catch-up scan cannot see them and their pulse
@@ -1461,10 +1505,273 @@ namespace SilksongCoop.Mod.State
                     }
                     return true;
                 }
+
+                if (revision >= WorldEventPacket.UnlockableOpenRevision)
+                    return ApplyWorldActivatorAction(packet, revision);
             }
             catch (Exception ex)
             {
                 SilksongCoopPlugin.LogWarn($"[EnemySync] Failed applying lever state action {packet.StateRevision}: {ex.Message}");
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Applies a generic world-activator action (unlockable Open/Opened, ActivatingBase,
+        /// trapdoor, temp gate, persistent activator, simple button, pressure plates, binary
+        /// switcher, harpoon ring, crank plat, bell shrine group/gate lock, trap bridge, cog
+        /// cylinder, dial door bridge, boss statue lever) through the game's own method inside
+        /// RemoteApplyScope so the local hooks do not echo it back.
+        /// </summary>
+        private bool ApplyWorldActivatorAction(WorldEventPacket packet, uint revision)
+        {
+            uint arg = packet.WorldActionArg;
+            switch (revision)
+            {
+                case WorldEventPacket.UnlockableOpenRevision:
+                case WorldEventPacket.UnlockableOpenedRevision:
+                {
+                    var unlockable = FindCosmeticTarget<UnlockablePropBase>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<UnlockablePropBase>(packet);
+                    if (unlockable == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (revision == WorldEventPacket.UnlockableOpenRevision) unlockable.Open();
+                        else unlockable.Opened();
+                    }
+                    return true;
+                }
+                case WorldEventPacket.ActivatingBaseSetActiveRevision:
+                {
+                    var activating = FindCosmeticTarget<ActivatingBase>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<ActivatingBase>(packet);
+                    if (activating == null) return false;
+                    bool value = (arg & 1u) != 0;
+                    bool isInstant = (arg & 2u) != 0;
+                    using (RemoteApplyScope.Begin()) activating.SetActive(value, isInstant);
+                    return true;
+                }
+                case WorldEventPacket.TrapdoorOpenRevision:
+                case WorldEventPacket.TrapdoorCloseRevision:
+                {
+                    var trapdoor = FindCosmeticTarget<Trapdoor>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<Trapdoor>(packet);
+                    if (trapdoor == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (revision == WorldEventPacket.TrapdoorCloseRevision)
+                        {
+                            trapdoor.CloseDoorCustom();
+                        }
+                        else
+                        {
+                            int direction = (int)(arg & 0xFFu) - 128;
+                            bool custom = (arg & 0x100u) != 0;
+                            bool silent = (arg & 0x200u) != 0;
+                            if (custom) trapdoor.OpenDoorCustom(direction);
+                            else if (silent) trapdoor.OpenDoorCustomSilent(direction);
+                            else trapdoor.OpenDoor(direction);
+                        }
+                    }
+                    return true;
+                }
+                case WorldEventPacket.TempGateBrokenRevision:
+                {
+                    var tempGate = FindCosmeticTarget<TempGate>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<TempGate>(packet);
+                    if (tempGate == null) return false;
+                    using (RemoteApplyScope.Begin()) tempGate.SetBroken();
+                    return true;
+                }
+                case WorldEventPacket.PersistentActivatorActivateRevision:
+                {
+                    var activator = FindCosmeticTarget<PersistentActivator>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<PersistentActivator>(packet);
+                    if (activator == null) return false;
+                    using (RemoteApplyScope.Begin()) activator.Activate();
+                    return true;
+                }
+                case WorldEventPacket.SimpleButtonDepressedRevision:
+                case WorldEventPacket.SimpleButtonUnlockActivateRevision:
+                {
+                    var button = FindCosmeticTarget<SimpleButton>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<SimpleButton>(packet);
+                    if (button == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (revision == WorldEventPacket.SimpleButtonUnlockActivateRevision)
+                        {
+                            button.UnlockActivate();
+                        }
+                        else
+                        {
+                            bool value = (arg & 1u) != 0;
+                            AccessTools.Method(typeof(SimpleButton), "SetDepressed", new[] { typeof(bool) })
+                                ?.Invoke(button, new object[] { value });
+                        }
+                    }
+                    return true;
+                }
+                case WorldEventPacket.TempPressurePlatePressRevision:
+                case WorldEventPacket.TempPressurePlateRaiseRevision:
+                {
+                    bool press = revision == WorldEventPacket.TempPressurePlatePressRevision;
+                    var tempPlate = FindCosmeticTarget<TempPressurePlate>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<TempPressurePlate>(packet);
+                    if (tempPlate != null)
+                    {
+                        using (RemoteApplyScope.Begin())
+                        {
+                            if (press)
+                            {
+                                // StartDrop(true) plays the drop animation, calls Activate()
+                                // (fires the Activated event: connected TempGates open) and
+                                // the received-event callbacks, exactly like a local press.
+                                AccessTools.Method(typeof(PressurePlateBase), "StartDrop", new[] { typeof(bool) })
+                                    ?.Invoke(tempPlate, new object[] { true });
+                            }
+                            else
+                            {
+                                tempPlate.Deactivate(0f);
+                            }
+                        }
+                        return true;
+                    }
+                    var trapPlate = FindCosmeticTarget<TrapPressurePlate>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<TrapPressurePlate>(packet);
+                    if (trapPlate == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        AccessTools.Method(typeof(TrapPressurePlate), "OnInsideStateChanged", new[] { typeof(bool) })
+                            ?.Invoke(trapPlate, new object[] { press });
+                    }
+                    return true;
+                }
+                case WorldEventPacket.BinarySwitcherToggleRevision:
+                {
+                    var switcher = FindCosmeticTarget<PressurePlateBinarySwitcher>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<PressurePlateBinarySwitcher>(packet);
+                    if (switcher == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        AccessTools.Method(typeof(PressurePlateBinarySwitcher), "SetPlatesActivated", new[] { typeof(bool) })
+                            ?.Invoke(switcher, new object[] { (arg & 1u) != 0 });
+                    }
+                    return true;
+                }
+                case WorldEventPacket.HarpoonSlideLockHeroOnRingRevision:
+                {
+                    var slideLock = FindCosmeticTarget<HarpoonRingSlideLock>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<HarpoonRingSlideLock>(packet);
+                    if (slideLock == null) return false;
+                    if (ReadBoolComponentField(slideLock, typeof(HarpoonRingSlideLock), "isComplete")) return true;
+                    using (RemoteApplyScope.Begin()) slideLock.HeroOnRing();
+                    return true;
+                }
+                case WorldEventPacket.HarpoonSliderActivateRingRevision:
+                {
+                    var slider = FindCosmeticTarget<HarpoonRingSlider>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<HarpoonRingSlider>(packet);
+                    if (slider == null) return false;
+                    using (RemoteApplyScope.Begin()) slider.ActivateRing();
+                    return true;
+                }
+                case WorldEventPacket.CrankPlatDoHitRevision:
+                case WorldEventPacket.CrankPlatCompleteRevision:
+                {
+                    var crank = FindCosmeticTarget<CrankPlat>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<CrankPlat>(packet);
+                    if (crank == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (revision == WorldEventPacket.CrankPlatDoHitRevision)
+                        {
+                            crank.DoHit();
+                        }
+                        else
+                        {
+                            AccessTools.Method(typeof(CrankPlat), "SetComplete", Type.EmptyTypes)?.Invoke(crank, null);
+                            AccessTools.Method(typeof(CrankPlat), "UpdatePos", Type.EmptyTypes)?.Invoke(crank, null);
+                        }
+                    }
+                    return true;
+                }
+                case WorldEventPacket.BellShrineGroupActivationRevision:
+                case WorldEventPacket.BellShrineGroupCompletionRevision:
+                {
+                    var group = FindCosmeticTarget<BellShrineTuningForkGroup>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<BellShrineTuningForkGroup>(packet);
+                    if (group == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if (revision == WorldEventPacket.BellShrineGroupActivationRevision) group.DoActivation();
+                        else group.DoCompletion();
+                    }
+                    return true;
+                }
+                case WorldEventPacket.BellShrineGatePlayRevision:
+                {
+                    var gateLock = FindCosmeticTarget<BellShrineGateLock>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<BellShrineGateLock>(packet);
+                    if (gateLock == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        if ((arg & 1u) != 0) gateLock.StartedPlaying();
+                        else gateLock.StoppedPlaying();
+                    }
+                    return true;
+                }
+                case WorldEventPacket.TrapBridgeOpenRevision:
+                {
+                    var bridge = FindCosmeticTarget<TrapBridge>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<TrapBridge>(packet);
+                    if (bridge == null) return false;
+                    using (RemoteApplyScope.Begin()) bridge.Open();
+                    return true;
+                }
+                case WorldEventPacket.TrapBridgeFlipReportOpenedRevision:
+                {
+                    var flip = FindCosmeticTarget<TrapBridgeFlip>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<TrapBridgeFlip>(packet);
+                    if (flip == null) return false;
+                    using (RemoteApplyScope.Begin()) flip.ReportOpened();
+                    return true;
+                }
+                case WorldEventPacket.CogCylinderCompleteRevision:
+                {
+                    var puzzle = FindCosmeticTarget<CogCylinderPuzzle>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<CogCylinderPuzzle>(packet);
+                    if (puzzle == null) return false;
+                    using (RemoteApplyScope.Begin()) puzzle.SetComplete();
+                    return true;
+                }
+                case WorldEventPacket.DialDoorBridgeLeverHitRevision:
+                {
+                    var dial = FindCosmeticTarget<DialDoorBridge>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<DialDoorBridge>(packet);
+                    if (dial == null) return false;
+                    float direction = (arg & 1u) != 0 ? 1f : -1f;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        AccessTools.Method(typeof(DialDoorBridge), "OnLeverHitDelayed", new[] { typeof(float) })
+                            ?.Invoke(dial, new object[] { direction });
+                    }
+                    return true;
+                }
+                case WorldEventPacket.BossStatueLeverToggleRevision:
+                {
+                    var lever = FindCosmeticTarget<BossStatueLever>(packet, exactOnly: true)
+                        ?? FindCosmeticTarget<BossStatueLever>(packet);
+                    if (lever == null) return false;
+                    var statue = AccessTools.Field(typeof(BossStatueLever), "bossStatue")?.GetValue(lever) as BossStatue;
+                    if (statue == null) return false;
+                    using (RemoteApplyScope.Begin())
+                    {
+                        statue.SetDreamVersion(!statue.UsingDreamVersion, true);
+                        AccessTools.Field(typeof(BossStatueLever), "canToggle")?.SetValue(lever, false);
+                    }
+                    return true;
+                }
             }
             return false;
         }
@@ -2500,8 +2807,11 @@ namespace SilksongCoop.Mod.State
 
                 if (packet.ValueType == PersistentValueType.Int)
                 {
-                    if (_intItems == null || !_intItems.TryGetValue(packet.ItemKey, out var item) || item == null || !item.HasLoadedValue)
+                    if (_intItems == null || !_intItems.TryGetValue(packet.ItemKey, out var item) || item == null)
                         return false;
+                    // Same as the Bool branch: a PersistentIntItem whose save has no record yet
+                    // (a cache/sequence this peer never touched) reports HasLoadedValue == false
+                    // until its own SaveState; the component is here, apply the value anyway.
 
                     if (item.GetCurrentValue() == packet.Value)
                     {

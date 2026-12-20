@@ -839,8 +839,11 @@ namespace SilksongCoop.Mod.Coordinators
                     {
                         var e = packet.Entries[i];
                         if (string.IsNullOrEmpty(e.ItemName)) continue;
-                        var data = pd.Collectables.GetData(e.ItemName);
                         int value = Math.Max(0, Math.Min(1_000_000, e.Amount));
+                        // Namespaced entries ("@relic:Name", "@materium:Name", "@journal:Name", ...)
+                        // carry the item containers that do not live in PlayerData.Collectables.
+                        if (TryApplyNamespacedItemEntry(pd, e.ItemName, value)) continue;
+                        var data = pd.Collectables.GetData(e.ItemName);
                         if (data.Amount == value) continue;
                         data.Amount = value;
                         pd.Collectables.SetData(e.ItemName, data);
@@ -854,6 +857,109 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn("[InventoryCoordinator] Collectable stack apply failed: " + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Applies a namespaced CollectableStackSync entry to its item container (Relics,
+        /// MateriumCollected, EnemyJournalKillData, MementosDeposited, ReelbugsDeposited or an
+        /// item-bound PlayerData int). Returns false when the key is an ordinary collectable
+        /// name so the caller handles it as a stack. Called under RemoteApplyScope, so the
+        /// local container hooks do not echo the applied value back.
+        /// </summary>
+        private static bool TryApplyNamespacedItemEntry(PlayerData pd, string key, int value)
+        {
+            const string relicPrefix = Hooks.CollectableContainerHooks.RelicPrefix;
+            const string materiumPrefix = Hooks.CollectableContainerHooks.MateriumPrefix;
+            const string mementoPrefix = Hooks.CollectableContainerHooks.MementoPrefix;
+            const string reelbugPrefix = Hooks.CollectableContainerHooks.ReelbugPrefix;
+            const string journalPrefix = Hooks.CollectableContainerHooks.JournalPrefix;
+            const string pdIntPrefix = Hooks.CollectableContainerHooks.PdIntPrefix;
+
+            if (key.StartsWith(relicPrefix, StringComparison.Ordinal))
+            {
+                string name = key.Substring(relicPrefix.Length);
+                var relics = pd.Relics;
+                if (name.Length == 0 || relics == null) return true;
+                var data = relics.GetData(name);
+                bool collected = (value & 1) != 0;
+                bool deposited = (value & 2) != 0;
+                bool seen = (value & 4) != 0;
+                if (data.IsCollected == collected && data.IsDeposited == deposited &&
+                    data.HasSeenInRelicBoard == seen) return true;
+                data.IsCollected = collected;
+                data.IsDeposited = deposited;
+                data.HasSeenInRelicBoard = seen;
+                relics.SetData(name, data);
+                return true;
+            }
+
+            if (key.StartsWith(materiumPrefix, StringComparison.Ordinal))
+            {
+                string name = key.Substring(materiumPrefix.Length);
+                var materium = pd.MateriumCollected;
+                if (name.Length == 0 || materium == null) return true;
+                var data = materium.GetData(name);
+                bool collected = (value & 1) != 0;
+                bool seen = (value & 2) != 0;
+                if (data.IsCollected == collected && data.HasSeenInRelicBoard == seen) return true;
+                data.IsCollected = collected;
+                data.HasSeenInRelicBoard = seen;
+                materium.SetData(name, data);
+                return true;
+            }
+
+            if (key.StartsWith(mementoPrefix, StringComparison.Ordinal) ||
+                key.StartsWith(reelbugPrefix, StringComparison.Ordinal))
+            {
+                bool isMemento = key.StartsWith(mementoPrefix, StringComparison.Ordinal);
+                string name = key.Substring((isMemento ? mementoPrefix : reelbugPrefix).Length);
+                var board = isMemento ? pd.MementosDeposited : pd.ReelbugsDeposited;
+                if (name.Length == 0 || board == null) return true;
+                var data = board.GetData(name);
+                bool deposited = (value & 1) != 0;
+                bool seen = (value & 2) != 0;
+                if (data.IsDeposited == deposited && data.HasSeenInRelicBoard == seen) return true;
+                data.IsDeposited = deposited;
+                data.HasSeenInRelicBoard = seen;
+                board.SetData(name, data);
+                return true;
+            }
+
+            if (key.StartsWith(journalPrefix, StringComparison.Ordinal))
+            {
+                string name = key.Substring(journalPrefix.Length);
+                var journal = pd.EnemyJournalKillData;
+                if (name.Length == 0 || journal?.Dictionary == null) return true;
+                var data = journal.GetKillData(name);
+                // Journal kills only grow: max() keeps the larger count if both peers fought
+                // the same enemy and an older absolute value arrives late.
+                if (value > data.Kills)
+                {
+                    data.Kills = value;
+                    journal.RecordKillData(name, data);
+                }
+                return true;
+            }
+
+            if (key.StartsWith(pdIntPrefix, StringComparison.Ordinal))
+            {
+                string name = key.Substring(pdIntPrefix.Length);
+                if (name.Length == 0) return true;
+                bool allowed = false;
+                foreach (string synced in Hooks.CollectableContainerHooks.SyncedPlayerDataInts)
+                    if (string.Equals(synced, name, StringComparison.Ordinal)) { allowed = true; break; }
+                if (!allowed) return true;
+                var field = typeof(PlayerData).GetField(name, BindingFlags.Public | BindingFlags.Instance);
+                if (field == null || field.FieldType != typeof(int)) return true;
+                if (field.GetValue(pd) is int current && current == value) return true;
+                field.SetValue(pd, value);
+                return true;
+            }
+
+            // Any other "@..." key belongs to a namespace this version does not know yet:
+            // consume it instead of writing a bogus row into PlayerData.Collectables.
+            if (key[0] == '@') return true;
+            return false;
         }
 
         public bool BroadcastInitialInventory(NetworkPeerId targetPeer)
@@ -1590,6 +1696,90 @@ namespace SilksongCoop.Mod.Coordinators
                 (silkAdvanced ? $", silkHearts={currentSilk}" : string.Empty));
         }
 
+        /// <summary>
+        /// Adds the non-Collectables item containers (Relics, MateriumCollected, journal kills,
+        /// memento/reelbug deposit boards, item-bound PlayerData ints) to the initial snapshot
+        /// as namespaced CollectableStackSync entries. Keys longer than the wire limit are
+        /// skipped: one over-long entry would fail validation and abort the whole snapshot.
+        /// </summary>
+        private static void AppendItemContainerSnapshot(List<CollectableStackEntry> stacks, PlayerData pd)
+        {
+            void Add(string prefix, string name, int value)
+            {
+                if (string.IsNullOrEmpty(name)) return;
+                string key = prefix + name;
+                if (key.Length > PacketValidator.MaxCollectableItemNameLength) return;
+                int safe = Math.Max(0, Math.Min(PacketValidator.MaxCollectableAmount, value));
+                stacks.Add(new CollectableStackEntry { ItemName = key, Amount = safe });
+            }
+
+            try
+            {
+                var relics = pd.Relics;
+                if (relics != null)
+                {
+                    foreach (var pair in relics.Enumerate())
+                    {
+                        var d = pair.Value;
+                        if (!d.IsCollected && !d.IsDeposited && !d.HasSeenInRelicBoard) continue;
+                        Add(Hooks.CollectableContainerHooks.RelicPrefix, pair.Key,
+                            (d.IsCollected ? 1 : 0) | (d.IsDeposited ? 2 : 0) | (d.HasSeenInRelicBoard ? 4 : 0));
+                    }
+                }
+                var materium = pd.MateriumCollected;
+                if (materium != null)
+                {
+                    foreach (var pair in materium.Enumerate())
+                    {
+                        var d = pair.Value;
+                        if (!d.IsCollected && !d.HasSeenInRelicBoard) continue;
+                        Add(Hooks.CollectableContainerHooks.MateriumPrefix, pair.Key,
+                            (d.IsCollected ? 1 : 0) | (d.HasSeenInRelicBoard ? 2 : 0));
+                    }
+                }
+                var mementos = pd.MementosDeposited;
+                if (mementos != null)
+                {
+                    foreach (var pair in mementos.Enumerate())
+                    {
+                        var d = pair.Value;
+                        if (!d.IsDeposited && !d.HasSeenInRelicBoard) continue;
+                        Add(Hooks.CollectableContainerHooks.MementoPrefix, pair.Key,
+                            (d.IsDeposited ? 1 : 0) | (d.HasSeenInRelicBoard ? 2 : 0));
+                    }
+                }
+                var reelbugs = pd.ReelbugsDeposited;
+                if (reelbugs != null)
+                {
+                    foreach (var pair in reelbugs.Enumerate())
+                    {
+                        var d = pair.Value;
+                        if (!d.IsDeposited && !d.HasSeenInRelicBoard) continue;
+                        Add(Hooks.CollectableContainerHooks.ReelbugPrefix, pair.Key,
+                            (d.IsDeposited ? 1 : 0) | (d.HasSeenInRelicBoard ? 2 : 0));
+                    }
+                }
+                var journal = pd.EnemyJournalKillData?.Dictionary;
+                if (journal != null)
+                {
+                    foreach (var pair in journal)
+                    {
+                        if (pair.Value.Kills <= 0) continue;
+                        Add(Hooks.CollectableContainerHooks.JournalPrefix, pair.Key, pair.Value.Kills);
+                    }
+                }
+                foreach (string intName in Hooks.CollectableContainerHooks.SyncedPlayerDataInts)
+                {
+                    int value = pd.GetInt(intName);
+                    if (value > 0) Add(Hooks.CollectableContainerHooks.PdIntPrefix, intName, value);
+                }
+            }
+            catch (Exception ex)
+            {
+                SilksongCoopPlugin.LogWarn($"[InventoryCoordinator] Container snapshot failed: {ex.Message}");
+            }
+        }
+
         private bool TrySendCollectableStacks(INetworkTransport transport, NetworkPeerId targetPeer, PlayerData pd)
         {
             try
@@ -1606,6 +1796,7 @@ namespace SilksongCoop.Mod.Coordinators
                         stacks.Add(new CollectableStackEntry { ItemName = pair.Key, Amount = pair.Value.Amount });
                     }
                 }
+                AppendItemContainerSnapshot(stacks, pd);
 
                 if (stacks.Count == 0) return true;
 
