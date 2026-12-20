@@ -40,8 +40,13 @@ namespace SilksongCoop.Core.Progression
             // another room's cutscene is not this game's (TakeDue follows this game's room each frame)
             if (_room != null && !string.Equals(scene, _room, StringComparison.Ordinal)) return;
             Track(scene!);
-            if (count > _wanted) _wanted = count;
-            _at = now;
+            // Only a new, higher count restarts the hold window: a duplicate/lower skip packet
+            // used to extend it and let a stale skip apply much later than HoldSeconds.
+            if (count > _wanted)
+            {
+                _wanted = count;
+                _at = now;
+            }
         }
 
         /// <summary>

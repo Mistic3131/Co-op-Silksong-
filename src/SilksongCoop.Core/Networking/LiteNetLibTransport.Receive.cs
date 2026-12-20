@@ -439,6 +439,9 @@ namespace SilksongCoop.Core.Networking
                             _isConnected = false;
                             _remoteEndPoint = null;
                             _remotePeerId = null;
+                            // Every graceful disconnect used to leak its rate-limiter bucket
+                            // (keyed by a peer-chosen id) for the lifetime of the transport.
+                            try { _rateLimiter.RemovePeer(peer); } catch { }
                             ResetSessionState();
                             // BUG-02: defer the event - the handler re-enters the transport
                             // (TriggerTeamWipe -> ExitSpectatorMode -> Disconnect) and must

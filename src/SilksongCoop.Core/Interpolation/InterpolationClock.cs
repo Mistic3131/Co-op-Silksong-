@@ -30,8 +30,12 @@ namespace SilksongCoop.Core.Interpolation
         /// <summary>
         /// A freeze shorter than this is treated as a coarse clock tick or a duplicate
         /// packet; longer freezes are re-anchored when the clock resumes.
+        /// One transform tick (15-30 Hz) is up to ~70 ms, so anything above that is a real
+        /// freeze of the sender's clock (hitstop on damage is 80-200 ms). With the old
+        /// 250 ms threshold every hit left the mapping behind by the hitstop length and the
+        /// receiver extrapolated (gravity included) until it drifted a full second.
         /// </summary>
-        public const double FrozenReanchorThresholdMs = 250.0;
+        public const double FrozenReanchorThresholdMs = 80.0;
 
         private const long MaxSequenceJump = 10000;
 

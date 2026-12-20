@@ -106,7 +106,7 @@ namespace SilksongCoop.Tests.State
             Assert.DoesNotContain("renderer.enabled = shown", show);
             Assert.Contains("_hiddenRenderers.Add(renderer);", show);
             Assert.Contains("renderer.enabled = false;", show);
-            Assert.Contains("if (renderer.GetComponent<NailAttackBase>() != null) continue;", show);
+            Assert.Contains("if (renderer.GetComponentInParent<NailAttackBase>() != null) continue;", show);
             Assert.Contains("renderer.enabled = true;", show);
             Assert.Contains("var body = hero.GetComponent<MeshRenderer>();", show);
             // the hero's own body is what comes back when nothing was recorded (fresh hero)

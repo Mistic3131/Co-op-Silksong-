@@ -643,7 +643,7 @@ namespace SilksongCoop.Mod.Coordinators
                 _sessionService.SessionState?.ReturnToActive();
 
                 var hero = HeroController.instance;
-                if (hero != null && hero.gameObject != null)
+                if (hero != null && hero.gameObject != null && hero.cState != null)
                 {
                     hero.cState.dead = false;
                     hero.cState.hazardDeath = false;

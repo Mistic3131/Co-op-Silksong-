@@ -551,7 +551,12 @@ namespace SilksongCoop.Core.State
         /// respawned the enemy (arena wave, room reload), so a newer alive snapshot becomes
         /// the fresh baseline instead of being rejected as a resurrection.
         /// </param>
-        public bool TryAcceptSnapshot(ulong enemyKey, int hp, bool dead, uint timestamp, bool allowRespawn = false)
+        /// <param name="forceHost">
+        /// True when the sender is the single authority for this enemy (the host's snapshot
+        /// for a boss sync target): its HP is taken as is even right after a local hit whose
+        /// ordering rule would otherwise keep the local, lower value and reject the snapshot.
+        /// </param>
+        public bool TryAcceptSnapshot(ulong enemyKey, int hp, bool dead, uint timestamp, bool allowRespawn = false, bool forceHost = false)
         {
             if (enemyKey == 0) return false;
 
@@ -592,15 +597,17 @@ namespace SilksongCoop.Core.State
                 // A snapshot generated before the local player's last hit cannot contain
                 // that hit. Applying its higher HP would visually resurrect the enemy until
                 // the host receives the hit; never raise HP in that window. Snapshots may
-                // still lower HP (the host saw other damage) or confirm a death.
+                // still lower HP (the host saw other damage) or confirm a death. A boss
+                // sync target is the host's alone (forceHost): the host value always wins,
+                // otherwise a boss whose local HP fell below the host's stayed stuck there.
                 bool localHitSinceSnapshot = entry.LastLocalHitOrder > entry.LastSnapshotOrder;
                 int previousHp = entry.HasState ? entry.LastHp : int.MaxValue;
                 int acceptedHp = dead ? 0 : hp;
-                if (!dead && localHitSinceSnapshot)
+                if (!dead && localHitSinceSnapshot && !forceHost)
                     acceptedHp = Math.Min(entry.LastHp, Math.Max(0, hp));
 
                 bool confirmingHp = !dead && hp == previousHp;
-                bool accepted = dead || !localHitSinceSnapshot || acceptedHp < previousHp || confirmingHp;
+                bool accepted = forceHost || dead || !localHitSinceSnapshot || acceptedHp < previousHp || confirmingHp;
                 if (!accepted) return false;
 
                 entry.HasState = true;

@@ -42,6 +42,8 @@ namespace SilksongCoop.Mod.Services
         private static bool _installed;
         private static bool _eventsBound;
         private static Action? _saveEventHandler;
+        private static double _nextBindEventsAt;
+        private static bool _saveEventMissingLogged;
 
         // Host schedule state.
         private static double _lastSaveAt;
@@ -166,7 +168,7 @@ namespace SilksongCoop.Mod.Services
                     return;
                 }
 
-                if (!_eventsBound) TryBindSaveEvents();
+                if (!_eventsBound && Now() >= _nextBindEventsAt) TryBindSaveEvents();
 
                 double now = Now();
                 if (_saving && now - _lastSaveAt > SaveTimeoutSeconds)
@@ -401,12 +403,19 @@ namespace SilksongCoop.Mod.Services
             try
             {
                 if (_eventsBound) return;
+                // Tick calls this every frame: retry the binding at most every 30 s and warn once,
+                // otherwise a missing event logged a warning 60 times a second forever.
+                _nextBindEventsAt = Now() + 30.0;
                 var gm = GameManager.instance;
                 if (gm == null) return;
                 var eventInfo = typeof(GameManager).GetEvent("SavePersistentObjects", BindingFlags.Instance | BindingFlags.Public);
                 if (eventInfo == null)
                 {
-                    LogWarn("[AutoSave] GameManager.SavePersistentObjects event not found; periodic timer will not observe manual saves.");
+                    if (!_saveEventMissingLogged)
+                    {
+                        _saveEventMissingLogged = true;
+                        LogWarn("[AutoSave] GameManager.SavePersistentObjects event not found; periodic timer will not observe manual saves.");
+                    }
                     return;
                 }
                 var handler = new Action(OnGameSavePersistent);
@@ -435,6 +444,7 @@ namespace SilksongCoop.Mod.Services
             }
             _saveEventHandler = null;
             _eventsBound = false;
+            _nextBindEventsAt = 0.0;
         }
 
         private static void OnGameSavePersistent()

@@ -18,6 +18,7 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 
 | Fork version | Build tag | Date (2026) | Highlights |
 | --- | --- | --- | --- |
+| 4.1.29-beta (prerelease) | coopfix47 | 20.12 | live report + full code review: boss HP and phase now always follow the host (a live boss sync target is sent every snapshot tick, the client takes the host value for it even after a local hit - forceHost); the partner clone no longer lags/sinks through the floor when the sender takes damage (interpolation clock re-anchors after a hitstop, no extrapolation from a frozen/stale snapshot); review fixes: reliable-queue order on a failed send, rate-limiter leak on peer disconnect, log-redactor timeout guard, quest-sync PlayerData guard, rebind watch/win invulnerability + ShowHero parent-slash check + dispose restore, late-join cancel/reconnect keep the in-flight jump recovery, wallet-seed capture reset on resume, boss fight reset on leaving the room, cocoon catch-up retry, map marker teardown, auto-save bind throttle, transform-refusal log throttle |
 | 4.1.28-beta (prerelease) | coopfix46 | 19.12 | fixes after the 4.1.27 live test: a fresh Down right after a Freed is accepted (Flags bit `DownFresh`) so the freed friend gets a new cocoon instead of being dropped by the host's grace; a freed hero gets the revive invulnerability window (2.5 s) instead of the short hit window; `ShowHero` restores only the renderers it hid (no more nail-slash meshes woken up — the frozen slash around the hero after any revive); a partner's cocoon is shown again if its object was unloaded; the late-join give-up clock pauses while the guest cannot move |
 | 4.1.27-beta (prerelease) | coopfix45 | 19.12 | rollback of the 4.1.26 cocoon map markers / tint / 0x6A packet (they overlapped the partner map icon and showed wrong positions); frozen "death slash" fixed: the Rebind cocoon look no longer falls back to HeroController.heroDeathPrefab, a partner's Rebind cocoon is dropped on Expired/timeout, and leftover HeroDeathSequence bursts are swept twice a second while the hero is alive; rejected packets are now logged with their type and peer |
 | 4.1.26-beta (prerelease) | coopfix44 | 19.12 | wallet cocoons are fully distinguishable: own cocoon gold, partner's blue (world replica and map); cocoon markers on the room/quick map and wide zone map placed at the exact cocoon position even in a not-loaded room (scene size relayed via additive packet 0x6A WalletCocoonExtra); own vanilla corpse markers tinted gold **— rolled back in 4.1.27** |
@@ -50,6 +51,68 @@ was **4.1.13** (coopfix31). Upstream history up to 4.0.4-beta is in
 | 4.0.4-beta | coopfix10-16 | 16-17.12 | 3-player slots (P3 colour, SteamMaxPlayers 3), fixes after a 3-player test, vines/bursts/levers |
 | 4.0.4-beta | coopfix2-9 | 16.12 | hook/binding fixes, desync auto-resync, enemy position correction, geo rock/breakable hit states, boss FSM relay (0x57), ability visuals, shop purchases, map marker v1, clearer Sync tab |
 | 4.0.4-beta | coopfix | 16.12 | first fork build: clone facing, cutscene-room save readiness, revive through `HeroController.Respawn`, F10 window skin, deferred clone spawn, `TakeDamage` binding for game 1.1.33404 |
+
+## 4.1.29-beta / coopfix47 (20.12.2026, beta prerelease)
+
+Live report fixes on top of 4.1.28 plus the full code-review pass. Protocol v15 unchanged.
+Build 0 warnings / 0 errors, xUnit 2625/2625, BindingCheck 61/7, exe checks 54 / 8/8 / 33/33 / 50.
+Published as GitHub prerelease v4.1.29-beta.
+
+Boss HP and phase did not follow the host (mobs synced, bosses did not):
+- `EnemySyncController.SendSnapshot`: a live boss sync target (`IsBossSyncTarget`) is now put
+  into EVERY snapshot tick (4 Hz) regardless of the change-driven policy. A host-scaled boss
+  (hp == initHp after the 150% scaling) fell out of `EnemySnapshotSendPolicy.ShouldSend`, so
+  its HP and FSM state hash were sent at most once; the client's 0.5 s alignment hysteresis
+  needs repeated hashes. With the repeated boss state hash the client's boss phase follows
+  the host again and `TrackBossState` can complete its alignment.
+- `EnemySyncService.TryAcceptSnapshot(..., forceHost)`: for a boss sync target the client takes
+  the host's HP as is even when a local hit was applied more recently than the previous
+  snapshot (`LastLocalHitOrder > LastSnapshotOrder`). That ordering rule kept the local,
+  lower HP and rejected the host snapshot, so a boss the client had hit stayed on the
+  client's value. A boss now follows the host's HP bar and phase absolutely (timestamp
+  ordering and the death/respawn rules are unchanged).
+
+Partner clone lagged and sank through the floor when the partner took damage (visual only):
+- `InterpolationClock.FrozenReanchorThresholdMs` lowered 250 -> 80 ms and the clone's
+  `senderClockFrozen` window 0.3 -> 0.1 s: the hitstop on damage freezes the sender's game
+  clock, timestamps repeat, and the old thresholds left the mapping behind by the hitstop
+  length on every hit (the clone then extrapolated with gravity until it drifted a full
+  second and re-anchored with a visible snap).
+- `RemotePlayerController.Update` no longer extrapolates from a newest snapshot older than
+  300 ms (hazard respawn sends no transforms): the clone holds the last position instead of
+  0.25 s of gravity pulling it through the floor and popping it back.
+
+Code review fixes (second pass):
+- Reliable queue keeps its order when a send fails (peek, dequeue only on success; re-queueing
+  the head at the tail let later packets overtake it).
+- UDP transport: rate-limiter bucket removed on a peer-initiated Disconnect (leak).
+- LogRedactor: RegexMatchTimeoutException is caught per line (a slow line no longer kills the
+  whole log tail of the diagnostics bundle).
+- QuestStatePacket.Serialize clamps Count to the array length / null-safe.
+- QuestStateSyncManager: `PlayerData.HasInstance` instead of touching `PlayerData.instance`
+  before a save is loaded (the getter creates a default save as a side effect).
+- VitalsSyncService.InitializeState(preserveWallet: true) resets the wallet-seed capture
+  (stale WalletSeedOverflow disconnected a resumed connection on every retry).
+- SharedSkip.Received only restarts the hold window when the skip count advances.
+- RebindCoordinator: ComeBackFromWatch/RiseForWin set `_restoredAt` and start the restore
+  invulnerability; ShowHero matches the slash component in parents and drops a stale hidden
+  record; Dispose restores a cocoon-held hero; OnSessionStarted hides the self cocoon look
+  and clears the one-shot bypass; ResetHooksStatics clears the static hidden-renderer record.
+- ReviveLifecycleCoordinator.OnBenchRespawnCompleted guards `hero.cState`.
+- LateJoinTeleport: a "no" during an in-flight room jump no longer clears `_fadeInPending`
+  (the hero would stay in EXITING_SCENE); jump recovery runs before the disconnected early
+  return and reconnect does not drop an in-flight jump.
+- BossCoopService: leaving the fight's room resets CoopBossFight; NotifyStartedOnce keeps the
+  service's own fight tracking in step.
+- WalletCocoonController: a peer is marked caught up only after every catch-up Spawn was
+  accepted by the transport.
+- MapPartnerMarker: OnDestroy destroys the scene markers too.
+- HostAutoSave: failed save-event binding is retried at most every 30 s and warned once.
+- NetworkOrchestrator: refused transform logs throttled to one per second.
+
+Tests: new `CoopFix47Tests` +9 (forceHost boss snapshot, timestamp ordering, host boss
+emission source guards, hitstop re-anchor, clone stale-snapshot guard, watch/win restore
+grace, dispose/ShowHero/parent-slash guards, late-join cancel guard, review-fix source guards).
 
 ## 4.1.28-beta / coopfix46 (19.12.2026, beta prerelease)
 

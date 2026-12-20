@@ -955,14 +955,18 @@ namespace SilksongCoop.Mod.Clones
                     else
                     {
                         // Extrapolate past newest snapshot via DeadReckoning, unless the
-                        // sender's game clock has been frozen for a while (paused peer).
-                        // Extrapolating a stale velocity for seconds made the clone slide
-                        // away from the paused player; hold the newest position instead.
+                        // sender's game clock has been frozen for a while (paused peer,
+                        // hitstop on a hit) or the newest snapshot is already old (a hazard
+                        // respawn sends no transforms). Extrapolating a stale velocity for
+                        // seconds made the clone slide away from the paused player, and a
+                        // quarter second of gravity on a hurt hero sank the clone through
+                        // the floor before it popped back: hold the newest position instead.
                         bool senderClockFrozen = _senderClockFrozenSinceUnscaled >= 0.0 &&
-                            Time.unscaledTimeAsDouble - _senderClockFrozenSinceUnscaled >= 0.3;
-                        float extrapDt = senderClockFrozen
+                            Time.unscaledTimeAsDouble - _senderClockFrozenSinceUnscaled >= 0.1;
+                        double extrapAgeMs = renderTime - s1.TimestampMs;
+                        float extrapDt = senderClockFrozen || extrapAgeMs > 300.0
                             ? 0f
-                            : (float)(renderTime - s1.TimestampMs) / 1000f;
+                            : (float)extrapAgeMs / 1000f;
                         if (extrapDt > 0f)
                         {
                             var (extrapX, extrapY) = DeadReckoning.ExtrapolatePosition(

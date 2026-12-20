@@ -56,12 +56,13 @@ namespace SilksongCoop.Core.Protocol.Packets
         public void Serialize(ref PacketWriter writer)
         {
             writer.WriteHeader(Header);
-            int count = Math.Min(Math.Max(Count, 0), MaxEntries);
+            var entries = Entries ?? System.Array.Empty<QuestFlagEntry>();
+            int count = Math.Min(Math.Min(Math.Max(Count, 0), MaxEntries), entries.Length);
             writer.WriteByte((byte)count);
 
             for (int i = 0; i < count; i++)
             {
-                var entry = Entries[i];
+                var entry = entries[i];
                 writer.WriteByte((byte)entry.Kind);
                 writer.WriteString(entry.Key ?? string.Empty);
                 if (entry.Kind == QuestFlagKind.Int)

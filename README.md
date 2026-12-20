@@ -18,7 +18,7 @@ upstream history before the fork is in [CHANGELOG.md](CHANGELOG.md).
 | --- | --- |
 | Original mod | [Nirok85/silksong-coop-mod](https://github.com/Nirok85/silksong-coop-mod) — author **Nirok85** and contributors, MIT |
 | Fork base | upstream **4.0.4-beta** sources, wire protocol **v15** |
-| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.28-beta` / `coopfix46` (2026-12-19, beta prerelease) |
+| Own work since | **2026-12-16** — `4.0.4-beta-coopfix` → `4.1.29-beta` / `coopfix47` (2026-12-20, beta prerelease) |
 | License | MIT — original copyright retained, fork modifications added (see [LICENSE](LICENSE)) |
 | Additive wire packets | `0x57` BossFsmEvent, `0x58` EnemyDropSync, `0x59` BossFsmStateReport, `0x5A` BattleSceneSync, `0x5B` CollectableStackSync, `0x5C` QuestProgress, `0x5D` MapProgress, `0x5E` BossProgress, `0x60` WorldUnlockSync, `0x61` ChatMessage, `0x62` BossCoop, `0x63` RebindCocoon, `0x64` SessionFlow, `0x65` PlayerLook, `0x66` WalletCocoon, `0x67` CutsceneRide, `0x68` HostRules, `0x69` HostScene (0x5F CoopSignal removed; protocol stays v15) |
 
@@ -53,19 +53,24 @@ The full per-version list is in [FORK-CHANGELOG.md](FORK-CHANGELOG.md).
 
 ## Status
 
-- Version **4.1.28 / coopfix46**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
-- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2616/2616**,
+- Version **4.1.29 / coopfix47**, wire protocol **v15**, game version tested for bindings: **1.1.33404**.
+- Local checks for this tree: release build 0 warnings / 0 errors, xUnit **2625/2625**,
   BindingCheck **61 methods / 7 fields**, exe checks 54 / 8/8 / 33/33 / 50.
-- 4.1.28-beta is the live-test fix on top of 4.1.27: a fresh Down right after a Freed is
-  accepted again (Flags bit `DownFresh`) so a friend freed in a fight who falls at once
-  gets a new cocoon; a freed hero gets the revive invulnerability (2.5 s); `ShowHero`
-  restores only the renderers it hid (the frozen nail-slash around the hero after any
-  revive is gone); a partner's cocoon is shown again when its object was unloaded; the
-  late-join give-up clock pauses while the guest cannot move. It includes 4.1.27 (rollback
-  of the 4.1.26 map markers / tint / `0x6A` packet, death-burst sweep) and 4.1.25-beta.
-  A live session on the 4.1.28 tree is still to be played — treat 4.1.17 as the last public
+- 4.1.29-beta: boss HP and phase now always follow the host (a live boss sync target is sent
+  on every snapshot tick and the client takes the host value for it even after a local hit,
+  `forceHost`); the partner clone no longer lags or sinks through the floor when the partner
+  takes damage (interpolation clock re-anchors after a hitstop, no extrapolation from a
+  frozen or stale snapshot); plus the second code-review pass (reliable-queue order,
+  rate-limiter leak, log-redactor timeout, quest-sync `PlayerData.HasInstance`, rebind
+  watch/win invulnerability and dispose restore, late-join cancel/reconnect jump recovery,
+  wallet-seed capture reset on resume, boss fight reset on leaving the room, wallet catch-up
+  retry, map marker teardown, auto-save bind throttle, transform log throttle). It includes
+  4.1.28 (fresh Down after Freed, revive invulnerability, ShowHero renderer restore, cocoon
+  re-show), 4.1.27 (rollback of the 4.1.26 map markers / tint / `0x6A` packet) and 4.1.25-beta.
+  A live session on the 4.1.29 tree is still to be played — treat 4.1.17 as the last public
   release.
-- Beta prerelease: [v4.1.28-beta (coopfix46)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.28-beta);
+- Beta prerelease: [v4.1.29-beta (coopfix47)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.29-beta);
+  previous beta: [v4.1.28-beta (coopfix46)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.28-beta);
   previous beta: [v4.1.27-beta (coopfix45)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.27-beta);
   previous beta: [v4.1.26-beta (coopfix44)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.26-beta);
   previous beta: [v4.1.25-beta (coopfix43)](https://github.com/Mistic3131/Co-op-Silksong-/releases/tag/v4.1.25-beta);

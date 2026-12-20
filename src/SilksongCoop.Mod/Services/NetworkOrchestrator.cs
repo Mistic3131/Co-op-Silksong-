@@ -44,6 +44,7 @@ namespace SilksongCoop.Mod.Services
 
         private float _transformSendAccumulator = 1f;
         private float _lastFarTransformSend = float.NegativeInfinity;
+        private float _lastRefusedTransformLogAt = float.NegativeInfinity;
         private uint _transformTick;
         private Rigidbody2D? _cachedHeroBody;
         private GameObject? _cachedHeroBodyOwner;
@@ -284,8 +285,11 @@ namespace SilksongCoop.Mod.Services
                             session.RecordSent(writer.Position);
                             Diagnostics?.RecordSent(writer.Position);
                         }
-                        else
+                        else if (Time.unscaledTime - _lastRefusedTransformLogAt >= 1f)
                         {
+                            // Transforms run at 20-60 Hz: an unthrottled warning here flooded the
+                            // log while the reliable backlog was saturated.
+                            _lastRefusedTransformLogAt = Time.unscaledTime;
                             SilksongCoopPlugin.LogWarn($"[NetworkOrchestrator] Transform send refused for peer {recipients[i].Value}.");
                         }
                     }

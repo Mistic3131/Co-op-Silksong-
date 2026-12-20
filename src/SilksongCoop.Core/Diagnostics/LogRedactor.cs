@@ -258,13 +258,22 @@ namespace SilksongCoop.Core.Diagnostics
         {
             if (string.IsNullOrEmpty(line)) return string.Empty;
 
-            string sanitized = LegacySteamPeerPattern.Replace(line!, "$1$2$3<redacted>");
-            sanitized = literalPattern?.Replace(sanitized, "<redacted>") ?? sanitized;
-            if (smallPeerIdPattern != null)
+            // All three patterns carry a 100 ms match timeout: a long line or a hostile display
+            // name must fail this line locally (never abort the whole diagnostics log tail).
+            try
             {
-                sanitized = smallPeerIdPattern.Replace(sanitized, "<redacted>");
+                string sanitized = LegacySteamPeerPattern.Replace(line!, "$1$2$3<redacted>");
+                sanitized = literalPattern?.Replace(sanitized, "<redacted>") ?? sanitized;
+                if (smallPeerIdPattern != null)
+                {
+                    sanitized = smallPeerIdPattern.Replace(sanitized, "<redacted>");
+                }
+                return Redact(sanitized);
             }
-            return Redact(sanitized);
+            catch (RegexMatchTimeoutException)
+            {
+                return "<redacted: line too slow to scan>";
+            }
         }
     }
 }

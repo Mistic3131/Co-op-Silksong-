@@ -300,6 +300,10 @@ namespace SilksongCoop.Mod.State
                 _activeFightScene = string.Empty;
                 _hasSyncedPercent = false;
                 _syncedPercent = 100;
+                // Leaving the fight's room ends the fight for the shared flag too: a stale
+                // IsFightActive made later deaths in the next room a boss-fight watch and
+                // stopped the same boss from starting a fresh fight after re-entering.
+                CoopBossFight.Reset();
             }
         }
 
@@ -806,7 +810,13 @@ namespace SilksongCoop.Mod.State
         {
             if (string.IsNullOrEmpty(key)) return;
             if (CoopBossFight.IsFightActive && string.Equals(CoopBossFight.ActiveBossKey, key, StringComparison.Ordinal))
+            {
+                // Already announced: keep the service's own tracking in step so TickFightState
+                // still sees the fight and can detect/send its win.
+                _activeFightKey = key;
+                _activeFightScene = scene;
                 return;
+            }
             _activeFightKey = key;
             _activeFightScene = scene;
             CoopBossFight.NotifyStarted(key);

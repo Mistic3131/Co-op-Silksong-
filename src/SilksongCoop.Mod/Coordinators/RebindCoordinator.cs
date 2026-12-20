@@ -141,6 +141,8 @@ namespace SilksongCoop.Mod.Coordinators
             _takesDeathBypass = false;
             _lastHitFrame = -1;
             _lastWasHazard = false;
+            _hiddenHero = null;
+            _hiddenRenderers.Clear();
         }
 
         /// <summary>Install-time hook: subscribe to rules/fight events and register the packet handler.</summary>
@@ -173,6 +175,10 @@ namespace SilksongCoop.Mod.Coordinators
             // out of play and the new session starts with everyone alive.
             try
             {
+                // ResetAllState cleared the flags but the self cocoon look object may still be
+                // drawn: take it away with the hold, and drop a one-shot bypass left over.
+                try { RebindLook.Hide(RebindLook.SelfId); } catch { }
+                _takesDeathBypass = false;
                 if (wasWatch) SilksongCoopPlugin.Instance?.ReviveCoordinator?.ExitSpectatorMode();
                 var hero = HeroController.SilentInstance;
                 if (hero != null && hero.gameObject != null)
@@ -260,12 +266,17 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 SilksongCoopPlugin.LogWarn($"[Rebind] Dispose error: {ex.Message}");
             }
+            // Never leave a cocoon-held hero out of play on plugin unload: put the look,
+            // body, gravity and control back before the flags are dropped.
+            try { RestoreLocalOnSessionEnd(); } catch { }
             _downed = false;
             _watchActive = false;
             _heroHeld = false;
             _pendingOut.Clear();
             _remoteCocoons.Clear();
             try { RebindLook.Clear(); } catch { }
+            _hiddenHero = null;
+            _hiddenRenderers.Clear();
             if (ReferenceEquals(_instance, this)) _instance = null;
         }
 
@@ -1301,8 +1312,9 @@ namespace SilksongCoop.Mod.Coordinators
                 {
                     var renderer = _hiddenRenderers[i];
                     if (renderer == null) continue;
-                    // A slash arc belongs to the attack logic, never to the hero's look.
-                    if (renderer.GetComponent<NailAttackBase>() != null) continue;
+                    // A slash arc belongs to the attack logic, never to the hero's look
+                    // (the NailAttackBase sits on the slash root, its renderer may be a child).
+                    if (renderer.GetComponentInParent<NailAttackBase>() != null) continue;
                     renderer.enabled = true;
                 }
                 _hiddenRenderers.Clear();
@@ -1311,7 +1323,10 @@ namespace SilksongCoop.Mod.Coordinators
             }
 
             // Nothing was hidden on this hero (it was rebuilt by a scene reload): switch on only
-            // its body renderer, the way the game's own Respawn does.
+            // its body renderer, the way the game's own Respawn does. Drop a stale record of an
+            // earlier hero so it never resurrects destroyed renderers later.
+            _hiddenRenderers.Clear();
+            _hiddenHero = null;
             var body = hero.GetComponent<MeshRenderer>();
             if (body != null) body.enabled = true;
         }
@@ -1592,6 +1607,7 @@ namespace SilksongCoop.Mod.Coordinators
             var hero = HeroController.instance;
             _watchActive = false;
             _heroHeld = false;
+            _restoredAt = Time.unscaledTimeAsDouble;
             _deathCoordinator.HoldSpectatingCountdown = false;
             SilksongCoopPlugin.Instance?.ExitSpectatorMode();
 
@@ -1600,6 +1616,9 @@ namespace SilksongCoop.Mod.Coordinators
                 var friend = FriendInRoom();
                 PlaceHeroNearFriend(hero, friend);
                 RefillAndSync(hero);
+                // Same protection as every other way back in: a leftover lethal tick in the
+                // frames after the win must not open a fresh cocoon or kill the returned hero.
+                EnsureAliveAfterRestore(hero, 0);
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else
@@ -1630,6 +1649,7 @@ namespace SilksongCoop.Mod.Coordinators
             {
                 PlaceHeroNearFriend(hero, friend);
                 RefillAndSync(hero);
+                EnsureAliveAfterRestore(hero, 0);
                 AnnounceAlive(hero.transform.position.x, hero.transform.position.y);
             }
             else

@@ -208,7 +208,20 @@ namespace SilksongCoop.Core.State
                 // this line keeps the invariant even if the dictionary is cleared here)
                 _primaryRemotePeer = null;
             }
-            if (preserveWallet) return;
+            if (preserveWallet)
+            {
+                // The wallet totals and sequences survive a resume, but the wallet-seed capture
+                // of the previous connection must not: an overflow flag left true disconnected
+                // the resumed connection on every retry, and a stale collecting latch made the
+                // next seed add the old transactions.
+                lock (_transactionLock)
+                {
+                    _seedTransactions.Clear();
+                    _collectingWalletSeed = false;
+                    WalletSeedOverflow = false;
+                }
+                return;
+            }
             lock (_transactionLock)
             {
                 SharedRosaries = initialRosaries;

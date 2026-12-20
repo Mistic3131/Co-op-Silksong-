@@ -43,7 +43,7 @@ namespace SilksongCoop.Tests
             Assert.Contains("_localCocoonChecked = false;", c);
             // Catch-up is sent only once currency sharing with the peer is live, and the packet is validated.
             Assert.Contains("if (handshake == null || !handshake.CanShareWith(peer, SaveSharing.Currency)) continue;", c);
-            Assert.Contains("if (WalletCocoonPacket.Validate(packet)) SendTo(transport, peer, packet);", c);
+            Assert.Contains("if (WalletCocoonPacket.Validate(packet) && !SendTo(transport, peer, packet)) allSent = false;", c);
             Assert.Contains("if (!WalletCocoonPacket.Validate(packet)) return;", c);
         }
 

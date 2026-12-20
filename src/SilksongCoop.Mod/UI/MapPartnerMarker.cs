@@ -172,6 +172,7 @@ namespace SilksongCoop.Mod.UI
         {
             Unsubscribe();
             HideMarker();
+            DestroyAllMarkers();
             DestroyAllWideMarkers();
             if (_instance == this) _instance = null;
         }

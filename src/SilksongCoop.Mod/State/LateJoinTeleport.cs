@@ -176,8 +176,10 @@ namespace SilksongCoop.Mod.State
                 // Both are consumed locally so they never reach the partner as chat.
                 if (answer == YesNoAnswer.No)
                 {
+                    // The stage stops here, but a room jump already in flight still has to
+                    // finish the hero entry (empty entry gate): _fadeInPending stays set and
+                    // the recovery in Pump completes it even when the move was cancelled.
                     _stage = Stage.Done;
-                    _fadeInPending = false;
                     SilksongCoopPlugin.LogInfo("[LateJoin] guest cancelled the move to the host");
                     try { CoopChat.ShowSystem(Loc.T("Staying where you are")); } catch { }
                 }
@@ -289,6 +291,29 @@ namespace SilksongCoop.Mod.State
 
         private static void Pump(SilksongCoopPlugin plugin, CoopSessionState session)
         {
+            // Arrived in the host's room by our own jump: an empty entry gate skips the fade-in,
+            // so bring the picture back as soon as the room has loaded — even when the move was
+            // cancelled or timed out while the transition was in flight, and also when the
+            // connection dropped during the jump (run before the disconnected early return).
+            if (_fadeInPending)
+            {
+                var fadeGm = GameManager.instance;
+                if (fadeGm != null && !fadeGm.IsInSceneTransition)
+                {
+                    string fadeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
+                    if (string.Equals(_jumpScene, fadeScene, StringComparison.Ordinal))
+                    {
+                        // The empty entry gate made GameManager.EnterHero() take its "no gate"
+                        // branch (only GameManager.FinishedEnteringScene, never the hero's own):
+                        // finish the hero's entry first, otherwise it stays in EXITING_SCENE —
+                        // no input, NO_DAMAGE (invulnerable), camera not positioned, silk audio off.
+                        CompleteHeroEntryAfterJump();
+                        try { fadeGm.FadeSceneIn(); } catch { }
+                        _fadeInPending = false;
+                    }
+                }
+            }
+
             if (session.IsConnected != true || session.IsHost == true)
             {
                 _connectedLast = false;
@@ -309,31 +334,9 @@ namespace SilksongCoop.Mod.State
                 _nextSceneJumpAt = 0f;
                 _sceneJumps = 0;
                 _jumpFailures = 0;
-                _jumpScene = string.Empty;
-                _fadeInPending = false;
+                // _jumpScene/_fadeInPending are NOT reset here: a jump that was still in flight
+                // when the connection blipped must complete the hero entry after the reconnect.
                 _lastHostSceneSeq = 0;
-            }
-
-            // Arrived in the host's room by our own jump: an empty entry gate skips the fade-in,
-            // so bring the picture back as soon as the room has loaded — even when the move was
-            // cancelled or timed out while the transition was in flight.
-            if (_fadeInPending)
-            {
-                var fadeGm = GameManager.instance;
-                if (fadeGm != null && !fadeGm.IsInSceneTransition)
-                {
-                    string fadeScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name ?? string.Empty;
-                    if (string.Equals(_jumpScene, fadeScene, StringComparison.Ordinal))
-                    {
-                        // The empty entry gate made GameManager.EnterHero() take its "no gate"
-                        // branch (only GameManager.FinishedEnteringScene, never the hero's own):
-                        // finish the hero's entry first, otherwise it stays in EXITING_SCENE —
-                        // no input, NO_DAMAGE (invulnerable), camera not positioned, silk audio off.
-                        CompleteHeroEntryAfterJump();
-                        try { fadeGm.FadeSceneIn(); } catch { }
-                        _fadeInPending = false;
-                    }
-                }
             }
 
             if (_stage == Stage.Done || _stage == Stage.PromptExpired) return;

@@ -456,11 +456,11 @@ namespace SilksongCoop.Mod.State
                 WalletCocoonPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
         }
 
-        private static void SendTo(INetworkTransport transport, NetworkPeerId peer, WalletCocoonPacket packet)
+        private static bool SendTo(INetworkTransport transport, NetworkPeerId peer, WalletCocoonPacket packet)
         {
             var plugin = SilksongCoopPlugin.Instance;
-            if (plugin == null) return;
-            PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
+            if (plugin == null) return false;
+            return PacketSender.SendTo(transport, peer, packet, DeliveryMethod.ReliableOrdered, NetworkChannels.World,
                 WalletCocoonPacket.MaxWireSize, plugin.MenuUI?.Diagnostics, "[WalletCocoon]");
         }
 
@@ -485,12 +485,17 @@ namespace SilksongCoop.Mod.State
                 // its save/wallet is ready is dropped on the other side and would never
                 // be repeated.
                 if (handshake == null || !handshake.CanShareWith(peer, SaveSharing.Currency)) continue;
-                if (!KnownPeers.Add(peer.Value)) continue;
+                if (KnownPeers.Contains(peer.Value)) continue;
+                // A peer counts as caught up only once every one-time send was accepted by the
+                // transport: a refused send used to leave the peer marked for good without the
+                // active cocoons (until it reconnected or a new death broadcast).
+                bool allSent = true;
                 foreach (var entry in State.Snapshot())
                 {
                     var packet = BuildPacket(WalletCocoonKind.Spawn, entry);
-                    if (WalletCocoonPacket.Validate(packet)) SendTo(transport, peer, packet);
+                    if (WalletCocoonPacket.Validate(packet) && !SendTo(transport, peer, packet)) allSent = false;
                 }
+                if (allSent) KnownPeers.Add(peer.Value);
             }
 
             if (KnownPeers.Count > present.Count)

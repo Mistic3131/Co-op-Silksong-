@@ -1277,8 +1277,9 @@ namespace SilksongCoop.Mod.State
                 // FSM state hash for boss sync targets only: lets the client align boss
                 // phases/animations even when HP did not change. Regular mobs keep their
                 // local AI/FSM, and dead enemies keep stateHash 0.
+                bool bossTarget = !dead && IsBossSyncTarget(hm);
                 uint stateHash = 0;
-                if (!dead && IsBossSyncTarget(hm))
+                if (bossTarget)
                     stateHash = ComputeBossStateHash(hm);
                 bool stateChanged = known && !dead && !wasDead && stateHash != 0 && stateHash != last.StateHash;
 
@@ -1286,7 +1287,12 @@ namespace SilksongCoop.Mod.State
                 // state-changed and newly-dead enemies are sent; a reconciliation pass sends
                 // everything. Position is no longer a resend trigger: mobs live their own
                 // local AI and the client never applies host positions.
-                if (!EnemySnapshotSendPolicy.ShouldSend(
+                // A live boss sync target is sent on EVERY snapshot tick (4 Hz): its HP is the
+                // host's alone and its state hash must arrive repeatedly for the client's
+                // 0.5 s alignment hysteresis to complete. With the change-driven policy a
+                // boss whose scaled hp equalled its scaled initHp was only sent once, so the
+                // client kept an old phase and an old HP bar.
+                if (!bossTarget && !EnemySnapshotSendPolicy.ShouldSend(
                         reconcile, known, last.Hp, hp, initHp, dead, wasDead, false, stateChanged))
                 {
                     continue;
@@ -1525,7 +1531,12 @@ namespace SilksongCoop.Mod.State
                 // example a boss-rush encounter that respawned the same boss). The local object
                 // being alive again is the proof that the game respawned it under the same key.
                 bool targetAlive = !target.GetIsDead();
-                if (!_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp, allowRespawn: targetAlive))
+                // A boss sync target follows the host absolutely: its HP and phase come from
+                // the host's snapshot even when a local hit was applied more recently than
+                // the previous snapshot (forceHost).
+                bool forceHostBoss = targetAlive && IsBossSyncTarget(target);
+                if (!_service.TryAcceptSnapshot(entry.EnemyKey, entry.Hp, entry.IsDead, packet.Header.Timestamp,
+                        allowRespawn: targetAlive, forceHost: forceHostBoss))
                     continue;
 
                 RemovePendingDeadEnemy(entry.EnemyKey);

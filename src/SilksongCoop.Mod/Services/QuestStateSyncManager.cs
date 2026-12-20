@@ -152,7 +152,7 @@ namespace SilksongCoop.Mod.Services
         /// </summary>
         public void BeginDialogue()
         {
-            if (!CanSync || PlayerData.instance == null) return;
+            if (!CanSync || !PlayerData.HasInstance) return;
             ObserveSave();
 
             // A flag can change after the last 1 Hz poll but before this dialogue starts.
@@ -307,7 +307,7 @@ namespace SilksongCoop.Mod.Services
         /// </summary>
         public void Poll()
         {
-            if (!CanSync || PlayerData.instance == null) return;
+            if (!CanSync || !PlayerData.HasInstance) return;
 
             ObserveSave();
             TrackReliableDrops();
@@ -350,7 +350,7 @@ namespace SilksongCoop.Mod.Services
                 // Do not seed the baseline with an empty snapshot captured before PlayerData
                 // has loaded. Otherwise the next poll would diff empty -> full and broadcast
                 // every tracked flag, potentially overwriting the partner's newer state.
-                if (PlayerData.instance == null) return;
+                if (!PlayerData.HasInstance) return;
                 _lastSnapshot = current;
                 try { _lastProgressSnapshot ??= CaptureProgress(); }
                 catch (Exception ex) { SilksongCoopPlugin.LogWarn($"[QuestSync] Progress seed failed: {ex.Message}"); }
@@ -436,7 +436,7 @@ namespace SilksongCoop.Mod.Services
 
         public void ReplayAuthoredChanges(NetworkPeerId? peer = null)
         {
-            if (!CanSync || PlayerData.instance == null) return;
+            if (!CanSync || !PlayerData.HasInstance) return;
             ObserveSave();
             _lastSnapshot ??= Capture();
             if (_reconcileAfterDisconnect)

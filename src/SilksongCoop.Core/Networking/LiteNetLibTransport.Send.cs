@@ -371,13 +371,16 @@ namespace SilksongCoop.Core.Networking
 
                     while (_reliableQueue.Count > 0 && _unacknowledged.Count < MaxUnacknowledgedPackets)
                     {
-                        var item = _reliableQueue.Dequeue();
+                        // Peek first and dequeue only on success: re-enqueueing a failed head at
+                        // the tail let the next item overtake it and take a lower sequence number,
+                        // permanently reordering ReliableOrdered messages.
+                        var item = _reliableQueue.Peek();
                         if (!SendImmediate(item.Peer, item.Data, 0, item.Data.Length, item.Method, item.Channel))
                         {
-                            // Send failed; keep the item for a later retry instead of dropping it.
-                            _reliableQueue.Enqueue(item);
+                            // Send failed; keep the item at the head for a later retry.
                             break;
                         }
+                        _reliableQueue.Dequeue();
                     }
 
                     // 3. Heartbeat ping
